@@ -1,0 +1,731 @@
+{
+  "title": "按键事件处理",
+  "root": "architecture",
+  "graphs": [
+    {
+      "id": "architecture",
+      "title": "按键软件架构",
+      "description": "从应用、输入和通知接口三个方向进入。驱动中断只登记，应用周期任务负责判型，通知队列交给下游读取。",
+      "entry": "start",
+      "nodes": [
+        {
+          "id": "start",
+          "label": "按键输入",
+          "kind": "start"
+        },
+        {
+          "id": "app",
+          "label": "应用层｜采样、判型和回调",
+          "kind": "link",
+          "source": {
+            "file": "button.c",
+            "line": 79
+          },
+          "target": "tick",
+          "detail": "周期调用 button_tick，读取稳定电平并处理释放事件。"
+        },
+        {
+          "id": "input",
+          "label": "输入层｜登记 GPIO 变化",
+          "kind": "link",
+          "source": {
+            "file": "button.c",
+            "line": 73
+          },
+          "target": "gpio",
+          "detail": "GPIO 回调记录变化时间，并设置待采样标志。"
+        },
+        {
+          "id": "queue",
+          "label": "通知层｜向下游提交事件",
+          "kind": "link",
+          "source": {
+            "file": "button.c",
+            "line": 30
+          },
+          "target": "enqueue",
+          "detail": "通知层写入事件队列，并报告队列能否接收。"
+        },
+        {
+          "id": "end",
+          "label": "进入对应层",
+          "kind": "end"
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "app"
+        },
+        {
+          "from": "start",
+          "to": "input"
+        },
+        {
+          "from": "start",
+          "to": "queue"
+        },
+        {
+          "from": "app",
+          "to": "end"
+        },
+        {
+          "from": "input",
+          "to": "end"
+        },
+        {
+          "from": "queue",
+          "to": "end"
+        }
+      ]
+    },
+    {
+      "id": "gpio",
+      "title": "登记 GPIO 变化",
+      "parent": "architecture",
+      "description": "中断处理记录边沿时间并设置待采样标志。周期任务在之后独立运行。",
+      "entry": "start",
+      "nodes": [
+        {
+          "id": "start",
+          "label": "GPIO 变化",
+          "kind": "start",
+          "source": {
+            "file": "button.c",
+            "line": 73
+          }
+        },
+        {
+          "id": "time",
+          "label": "记录变化时刻",
+          "kind": "step",
+          "source": {
+            "file": "button.c",
+            "line": 75
+          }
+        },
+        {
+          "id": "pending",
+          "label": "设置待采样标志",
+          "kind": "step",
+          "source": {
+            "file": "button.c",
+            "line": 76
+          }
+        },
+        {
+          "id": "done",
+          "label": "退出中断",
+          "kind": "end",
+          "source": {
+            "file": "button.c",
+            "line": 76
+          },
+          "relations": [
+            {
+              "graph": "tick",
+              "node": "start",
+              "label": "周期任务随后读取待采样标志"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "time"
+        },
+        {
+          "from": "time",
+          "to": "pending"
+        },
+        {
+          "from": "pending",
+          "to": "done"
+        }
+      ]
+    },
+    {
+      "id": "tick",
+      "title": "周期采样与状态清理",
+      "parent": "architecture",
+      "description": "等待 20 ms 消抖，再从电平与上次状态确定按下或释放。释放回调返回后清理本次按下状态。",
+      "entry": "start",
+      "nodes": [
+        {
+          "id": "start",
+          "label": "周期任务进入",
+          "kind": "start",
+          "source": {
+            "file": "button.c",
+            "line": 79
+          },
+          "relations": [
+            {
+              "graph": "gpio",
+              "node": "done",
+              "label": "GPIO 中断登记变化后，由定时任务采样"
+            }
+          ]
+        },
+        {
+          "id": "pending",
+          "label": "有待采样标志？",
+          "kind": "decision",
+          "source": {
+            "file": "button.c",
+            "line": 82
+          }
+        },
+        {
+          "id": "stable",
+          "label": "已过 20 ms 消抖期？",
+          "kind": "decision",
+          "source": {
+            "file": "button.c",
+            "line": 85
+          }
+        },
+        {
+          "id": "consume",
+          "label": "清掉待采样标志",
+          "kind": "step",
+          "source": {
+            "file": "button.c",
+            "line": 88
+          }
+        },
+        {
+          "id": "press",
+          "label": "新检测到按下？",
+          "kind": "decision",
+          "source": {
+            "file": "button.c",
+            "line": 90
+          }
+        },
+        {
+          "id": "remember",
+          "label": "记录按下时刻",
+          "kind": "step",
+          "source": {
+            "file": "button.c",
+            "line": 91
+          }
+        },
+        {
+          "id": "release",
+          "label": "新检测到释放？",
+          "kind": "decision",
+          "source": {
+            "file": "button.c",
+            "line": 93
+          }
+        },
+        {
+          "id": "finish",
+          "label": "按时长处理本次释放",
+          "kind": "call",
+          "source": {
+            "file": "button.c",
+            "line": 94
+          },
+          "target": "finish"
+        },
+        {
+          "id": "clear",
+          "label": "清理本次按下状态",
+          "kind": "step",
+          "source": {
+            "file": "button.c",
+            "line": 96
+          }
+        },
+        {
+          "id": "done",
+          "label": "本轮结束",
+          "kind": "end"
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "pending"
+        },
+        {
+          "from": "pending",
+          "to": "stable",
+          "label": "有"
+        },
+        {
+          "from": "pending",
+          "to": "done",
+          "label": "无"
+        },
+        {
+          "from": "stable",
+          "to": "consume",
+          "label": "已过"
+        },
+        {
+          "from": "stable",
+          "to": "done",
+          "label": "继续等待"
+        },
+        {
+          "from": "consume",
+          "to": "press"
+        },
+        {
+          "from": "press",
+          "to": "remember",
+          "label": "是"
+        },
+        {
+          "from": "press",
+          "to": "release",
+          "label": "否"
+        },
+        {
+          "from": "remember",
+          "to": "done"
+        },
+        {
+          "from": "release",
+          "to": "finish",
+          "label": "是"
+        },
+        {
+          "from": "release",
+          "to": "done",
+          "label": "否"
+        },
+        {
+          "from": "finish",
+          "to": "clear",
+          "exit": "done"
+        },
+        {
+          "from": "clear",
+          "to": "done"
+        }
+      ]
+    },
+    {
+      "id": "finish",
+      "title": "判定长短按并执行回调",
+      "parent": "tick",
+      "description": "500 ms 为长按阈值。两个回调都返回提交结果，随后统一处理失败计数和完成计数。",
+      "entry": "start",
+      "nodes": [
+        {
+          "id": "start",
+          "label": "开始处理释放",
+          "kind": "start",
+          "source": {
+            "file": "button.c",
+            "line": 58
+          }
+        },
+        {
+          "id": "held",
+          "label": "持续时间达 500 ms？",
+          "kind": "decision",
+          "source": {
+            "file": "button.c",
+            "line": 61
+          }
+        },
+        {
+          "id": "hold",
+          "label": "执行长按回调",
+          "kind": "call",
+          "source": {
+            "file": "button.c",
+            "line": 62
+          },
+          "target": "hold"
+        },
+        {
+          "id": "tap",
+          "label": "执行短按回调",
+          "kind": "call",
+          "source": {
+            "file": "button.c",
+            "line": 64
+          },
+          "target": "tap"
+        },
+        {
+          "id": "check",
+          "label": "队列提交失败？",
+          "kind": "decision",
+          "source": {
+            "file": "button.c",
+            "line": 67
+          }
+        },
+        {
+          "id": "missed",
+          "label": "累计提交失败次数",
+          "kind": "step",
+          "source": {
+            "file": "button.c",
+            "line": 68
+          }
+        },
+        {
+          "id": "completed",
+          "label": "累计已处理释放次数",
+          "kind": "step",
+          "source": {
+            "file": "button.c",
+            "line": 70
+          }
+        },
+        {
+          "id": "done",
+          "label": "返回采样任务",
+          "kind": "end",
+          "source": {
+            "file": "button.c",
+            "line": 70
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "held"
+        },
+        {
+          "from": "held",
+          "to": "hold",
+          "label": "是"
+        },
+        {
+          "from": "held",
+          "to": "tap",
+          "label": "否"
+        },
+        {
+          "from": "hold",
+          "to": "check",
+          "exit": "sent"
+        },
+        {
+          "from": "hold",
+          "to": "check",
+          "exit": "busy"
+        },
+        {
+          "from": "tap",
+          "to": "check",
+          "exit": "sent"
+        },
+        {
+          "from": "tap",
+          "to": "check",
+          "exit": "busy"
+        },
+        {
+          "from": "check",
+          "to": "missed",
+          "label": "是"
+        },
+        {
+          "from": "check",
+          "to": "completed",
+          "label": "否"
+        },
+        {
+          "from": "missed",
+          "to": "completed"
+        },
+        {
+          "from": "completed",
+          "to": "done"
+        }
+      ]
+    },
+    {
+      "id": "tap",
+      "title": "短按回调",
+      "parent": "finish",
+      "description": "提交短按事件，直接把通知结果返回给释放处理。",
+      "entry": "start",
+      "nodes": [
+        {
+          "id": "start",
+          "label": "短按回调进入",
+          "kind": "start",
+          "source": {
+            "file": "button.c",
+            "line": 48
+          }
+        },
+        {
+          "id": "notify",
+          "label": "提交短按通知",
+          "kind": "call",
+          "source": {
+            "file": "button.c",
+            "line": 50
+          },
+          "target": "notify"
+        },
+        {
+          "id": "sent",
+          "label": "返回：提交成功",
+          "kind": "end",
+          "source": {
+            "file": "button.c",
+            "line": 50
+          }
+        },
+        {
+          "id": "busy",
+          "label": "返回：队列忙",
+          "kind": "end",
+          "source": {
+            "file": "button.c",
+            "line": 50
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "notify"
+        },
+        {
+          "from": "notify",
+          "to": "sent",
+          "exit": "sent"
+        },
+        {
+          "from": "notify",
+          "to": "busy",
+          "exit": "busy"
+        }
+      ]
+    },
+    {
+      "id": "hold",
+      "title": "长按回调",
+      "parent": "finish",
+      "description": "提交长按事件，直接把通知结果返回给释放处理。",
+      "entry": "start",
+      "nodes": [
+        {
+          "id": "start",
+          "label": "长按回调进入",
+          "kind": "start",
+          "source": {
+            "file": "button.c",
+            "line": 53
+          }
+        },
+        {
+          "id": "notify",
+          "label": "提交长按通知",
+          "kind": "call",
+          "source": {
+            "file": "button.c",
+            "line": 55
+          },
+          "target": "notify"
+        },
+        {
+          "id": "sent",
+          "label": "返回：提交成功",
+          "kind": "end",
+          "source": {
+            "file": "button.c",
+            "line": 55
+          }
+        },
+        {
+          "id": "busy",
+          "label": "返回：队列忙",
+          "kind": "end",
+          "source": {
+            "file": "button.c",
+            "line": 55
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "notify"
+        },
+        {
+          "from": "notify",
+          "to": "sent",
+          "exit": "sent"
+        },
+        {
+          "from": "notify",
+          "to": "busy",
+          "exit": "busy"
+        }
+      ]
+    },
+    {
+      "id": "notify",
+      "title": "提交通知并返回结果",
+      "parent": "architecture",
+      "description": "短按和长按共用通知提交。调用位置决定返回到哪个回调。",
+      "entry": "start",
+      "nodes": [
+        {
+          "id": "start",
+          "label": "收到待提交的通知",
+          "kind": "start",
+          "source": {
+            "file": "button.c",
+            "line": 40
+          }
+        },
+        {
+          "id": "enqueue",
+          "label": "写入通知队列",
+          "kind": "call",
+          "source": {
+            "file": "button.c",
+            "line": 42
+          },
+          "target": "enqueue"
+        },
+        {
+          "id": "result",
+          "label": "队列已接收？",
+          "kind": "decision",
+          "source": {
+            "file": "button.c",
+            "line": 42
+          }
+        },
+        {
+          "id": "busy",
+          "label": "返回：队列忙",
+          "kind": "end",
+          "source": {
+            "file": "button.c",
+            "line": 43
+          }
+        },
+        {
+          "id": "sent",
+          "label": "返回：提交成功",
+          "kind": "end",
+          "source": {
+            "file": "button.c",
+            "line": 45
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "enqueue"
+        },
+        {
+          "from": "enqueue",
+          "to": "result",
+          "exit": "full"
+        },
+        {
+          "from": "enqueue",
+          "to": "result",
+          "exit": "accepted"
+        },
+        {
+          "from": "result",
+          "to": "busy",
+          "label": "否"
+        },
+        {
+          "from": "result",
+          "to": "sent",
+          "label": "是"
+        }
+      ]
+    },
+    {
+      "id": "enqueue",
+      "title": "通知队列写入接口",
+      "parent": "notify",
+      "description": "队列可写时更新事件及计数，调用方根据布尔结果处理提交失败。",
+      "entry": "start",
+      "nodes": [
+        {
+          "id": "start",
+          "label": "收到队列写入请求",
+          "kind": "start",
+          "source": {
+            "file": "button.c",
+            "line": 30
+          }
+        },
+        {
+          "id": "writable",
+          "label": "当前可写？",
+          "kind": "decision",
+          "source": {
+            "file": "button.c",
+            "line": 32
+          }
+        },
+        {
+          "id": "record",
+          "label": "记录事件并增加提交次数",
+          "kind": "step",
+          "source": {
+            "file": "button.c",
+            "line": 35
+          }
+        },
+        {
+          "id": "full",
+          "label": "返回 false",
+          "kind": "end",
+          "source": {
+            "file": "button.c",
+            "line": 33
+          }
+        },
+        {
+          "id": "accepted",
+          "label": "返回 true",
+          "kind": "end",
+          "source": {
+            "file": "button.c",
+            "line": 37
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "writable"
+        },
+        {
+          "from": "writable",
+          "to": "record",
+          "label": "是"
+        },
+        {
+          "from": "writable",
+          "to": "full",
+          "label": "否"
+        },
+        {
+          "from": "record",
+          "to": "accepted"
+        }
+      ]
+    }
+  ]
+}

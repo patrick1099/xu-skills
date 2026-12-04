@@ -1,0 +1,398 @@
+(() => {
+  "use strict";
+
+  const NS = "http://www.w3.org/2000/svg";
+  const SIDE_GAP = 56;
+  const TOP = 26;
+  const FRAME_HEADER = 48;
+  const FRAME_PAD = 18;
+  const ROUTE_GAP = 15;
+  const TERMINAL_RADIUS = 13;
+
+  function element(tag, attributes = {}, text) {
+    const item = document.createElementNS(NS, tag);
+    for (const [name, value] of Object.entries(attributes)) {
+      item.setAttribute(name, value);
+    }
+    if (text !== undefined) item.textContent = text;
+    return item;
+  }
+
+  function splitLabel(text, limit = 30) {
+    const lines = [];
+    let line = "";
+    let width = 0;
+    for (const character of Array.from(text)) {
+      const size = /[^\x00-\x7F]/u.test(character) ? 2 : 1;
+      if (character === "\n" || width + size > limit) {
+        lines.push(line);
+        line = "";
+        width = 0;
+      }
+      if (character === "\n") continue;
+      line += character;
+      width += size;
+    }
+    if (line || !lines.length) lines.push(line);
+    return lines;
+  }
+
+  function rankGraph(graph) {
+    const outgoing = new Map(graph.nodes.map(node => [node.id, []]));
+    const indegree = new Map(graph.nodes.map(node => [node.id, 0]));
+    const points = new Map(graph.nodes.map(node => [node.id, 0]));
+    const feedback = new Set();
+    const visiting = new Set();
+    const visited = new Set();
+    for (const edge of graph.edges) outgoing.get(edge.from).push(edge);
+
+    function visit(id) {
+      if (visited.has(id)) return;
+      visiting.add(id);
+      for (const edge of outgoing.get(id)) {
+        if (visiting.has(edge.to)) feedback.add(edge);
+        else visit(edge.to);
+      }
+      visiting.delete(id);
+      visited.add(id);
+    }
+
+    if (graph.entry) visit(graph.entry);
+    for (const node of graph.nodes) visit(node.id);
+    for (const edge of graph.edges) {
+      if (!feedback.has(edge)) indegree.set(edge.to, indegree.get(edge.to) + 1);
+    }
+    const queue = graph.nodes.filter(node => !indegree.get(node.id)).map(node => node.id);
+    for (let index = 0; index < queue.length; index++) {
+      const id = queue[index];
+      for (const edge of outgoing.get(id)) {
+        if (feedback.has(edge)) continue;
+        points.set(edge.to, Math.max(points.get(edge.to), points.get(id) + 1));
+        indegree.set(edge.to, indegree.get(edge.to) - 1);
+        if (!indegree.get(edge.to)) queue.push(edge.to);
+      }
+    }
+    return points;
+  }
+
+  function arrange(graphs, graphId, key, expanded) {
+    const graph = graphs.get(graphId);
+    const levels = rankGraph(graph);
+    const rows = [];
+    const items = new Map();
+
+    for (const node of graph.nodes) {
+      const nodeKey = key + "/" + node.id;
+      const lines = splitLabel(node.label);
+      const terminal = node.kind === "start" || node.kind === "end";
+      const box = {
+        node,
+        key: nodeKey,
+        lines,
+        terminal,
+        column: 0,
+        height: terminal ? Math.max(48, lines.length * 18 + 16) : Math.max(52, lines.length * 20 + 23),
+        width: node.kind === "decision" ? 286 : 230,
+      };
+      if (node.kind === "call" && expanded.has(nodeKey)) {
+        box.child = arrange(graphs, node.target, nodeKey, expanded);
+        const ends = box.child.graph.nodes.filter(item => item.kind === "end" &&
+          graph.edges.some(edge => edge.from === node.id && edge.exit === item.id));
+        box.ends = new Map(ends.map((end, index) => [end.id, index]));
+        box.height = FRAME_HEADER + box.child.height + FRAME_PAD;
+        box.width = Math.max(264, box.child.width + 2 * FRAME_PAD + ROUTE_GAP * ends.length);
+      }
+      const rowIndex = levels.get(node.id);
+      rows[rowIndex] ??= { boxes: [], outgoing: [], incoming: [] };
+      box.column = rows[rowIndex].boxes.length;
+      box.rowIndex = rowIndex;
+      rows[rowIndex].boxes.push(box);
+      items.set(node.id, box);
+    }
+
+    const routes = graph.edges.map(edge => {
+      const from = items.get(edge.from);
+      const to = items.get(edge.to);
+      const route = { edge, from, to };
+      rows[from.rowIndex].outgoing.push(route);
+      rows[to.rowIndex].incoming.push(route);
+      return route;
+    });
+
+    const leftRoutes = [];
+    const rightRoutes = [];
+    for (const route of routes) {
+      if (route.to.rowIndex - route.from.rowIndex === 1) continue;
+      const useLeft = route.from.column + route.to.column <
+        (rows[route.from.rowIndex].boxes.length + rows[route.to.rowIndex].boxes.length) / 2 - 1;
+      const gutter = useLeft ? leftRoutes : rightRoutes;
+      gutter.push(route);
+    }
+    const leftSpace = 24 + leftRoutes.length * ROUTE_GAP;
+    const rightSpace = 24 + rightRoutes.length * ROUTE_GAP;
+
+    let width = 250;
+    for (const row of rows) {
+      row.width = row.boxes.reduce((sum, box) => sum + box.width, 0) + SIDE_GAP * (row.boxes.length - 1);
+      row.height = Math.max(...row.boxes.map(box => box.height));
+      width = Math.max(width, row.width);
+    }
+    let y = TOP + rows[0].incoming.filter(route => route.from.rowIndex >= route.to.rowIndex).length * ROUTE_GAP;
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      row.y = y;
+      let x = leftSpace + (width - row.width) / 2;
+      for (const box of row.boxes) {
+        box.x = x;
+        box.y = y + (row.height - box.height) / 2;
+        box.rowBottom = y + row.height;
+        x += box.width + SIDE_GAP;
+      }
+      row.outgoing.forEach((route, index) => {
+        route.outY = y + row.height + 13 + (index + 1) * ROUTE_GAP;
+      });
+      const arrivals = rows[index + 1]?.incoming.filter(route =>
+        route.to.rowIndex - route.from.rowIndex !== 1) ?? [];
+      y += row.height + 45 + ROUTE_GAP * (row.outgoing.length + arrivals.length);
+      arrivals.forEach((route, index) => {
+        route.inY = y - 14 - index * ROUTE_GAP;
+      });
+    }
+    let firstArrival = 0;
+    for (const route of rows[0].incoming) {
+      if (route.from.rowIndex >= route.to.rowIndex) route.inY = TOP - 13 + firstArrival++ * ROUTE_GAP;
+    }
+    leftRoutes.forEach((route, index) => {
+      route.gutterX = leftSpace - 12 - index * ROUTE_GAP;
+    });
+    rightRoutes.forEach((route, index) => {
+      route.gutterX = leftSpace + width + 12 + index * ROUTE_GAP;
+    });
+    return { graph, items, routes, lastRow: rows.length - 1, width: leftSpace + width + rightSpace, height: y - 21 };
+  }
+
+  function world(box, dx, dy) {
+    return { x: box.x + dx, y: box.y + dy };
+  }
+
+  function childOrigin(box, dx, dy) {
+    return world(box, dx + FRAME_PAD, dy + FRAME_HEADER);
+  }
+
+  function anchor(box, dx, dy, edgeSide) {
+    const location = world(box, dx, dy);
+    return {
+      x: location.x + (box.terminal ? 25 + TERMINAL_RADIUS : box.width / 2),
+      y: location.y + (edgeSide === "top"
+        ? (box.terminal ? box.height / 2 - TERMINAL_RADIUS : 0)
+        : (box.terminal ? box.height / 2 + TERMINAL_RADIUS : box.height)),
+    };
+  }
+
+  function startOfEdge(box, exitId, dx, dy) {
+    if (!box.child) return { key: box.key, points: [anchor(box, dx, dy, "bottom")] };
+    const terminal = box.child.items.get(exitId);
+    const origin = childOrigin(box, dx, dy);
+    const point = anchor(terminal, origin.x, origin.y, "bottom");
+    const bottom = dy + box.y + box.height;
+    if (terminal.rowIndex === box.child.lastRow) {
+      return { key: terminal.key, points: [point, { x: point.x, y: bottom }] };
+    }
+    const channelX = origin.x + box.child.width + ROUTE_GAP * box.ends.get(exitId);
+    const bendY = origin.y + terminal.rowBottom + 11;
+    return {
+      key: terminal.key,
+      points: [point, { x: point.x, y: bendY }, { x: channelX, y: bendY }, { x: channelX, y: bottom }],
+    };
+  }
+
+  function endOfEdge(box, dx, dy) {
+    if (!box.child) return { key: box.key, points: [anchor(box, dx, dy, "top")] };
+    const origin = childOrigin(box, dx, dy);
+    const terminal = box.child.items.get(box.child.graph.entry);
+    const point = anchor(terminal, origin.x, origin.y, "top");
+    const frame = world(box, dx, dy);
+    const captionEnd = frame.x + 59 + Array.from(box.lines[0]).reduce(
+      (width, character) => width + (/[^\x00-\x7F]/u.test(character) ? 14 : 7.5), 0,
+    );
+    if (point.x > captionEnd + 12) {
+      return { key: terminal.key, points: [{ x: point.x, y: frame.y }, point] };
+    }
+    const entryX = Math.min(frame.x + box.width - FRAME_PAD, captionEnd + 12);
+    const bendY = frame.y + FRAME_HEADER;
+    return {
+      key: terminal.key,
+      points: [{ x: entryX, y: frame.y }, { x: entryX, y: bendY }, { x: point.x, y: bendY }, point],
+    };
+  }
+
+  function drawRoute(route, dx, dy, layer) {
+    const { edge, from, to } = route;
+    const source = startOfEdge(from, edge.exit, dx, dy);
+    const target = endOfEdge(to, dx, dy);
+    const start = source.points.at(-1);
+    const end = target.points[0];
+    const exitY = dy + route.outY;
+    const entryY = route.gutterX === undefined ? exitY : dy + route.inY;
+    const points = [...source.points, { x: start.x, y: exitY }];
+    if (route.gutterX !== undefined) {
+      const gutterX = dx + route.gutterX;
+      points.push({ x: gutterX, y: exitY }, { x: gutterX, y: entryY });
+    }
+    points.push({ x: end.x, y: entryY }, ...target.points);
+    const path = points.map((point, index) => (index ? "L" : "M") + point.x + " " + point.y).join(" ");
+    const link = element("path", {
+      class: "flow-edge",
+      d: path,
+      "marker-end": "url(#flow-arrow)",
+      "data-from": source.key,
+      "data-to": target.key,
+    });
+    if (edge.label) link.append(element("title", {}, edge.label));
+    layer.append(link);
+    if (edge.label) {
+      const segmentCenter = route.gutterX === undefined && Math.abs(end.x - start.x) >= 65
+        ? (start.x + end.x) / 2
+        : start.x + 12;
+      const label = element("text", {
+        x: segmentCenter,
+        y: exitY - 5,
+        class: "flow-edge-label",
+        "text-anchor": segmentCenter === start.x + 12 ? "start" : "middle",
+      }, edge.label);
+      layer.append(label);
+    }
+  }
+
+  function bindAction(group, graphId, box, action, onAction, accessibleName = box.node.label) {
+    group.setAttribute("tabindex", "0");
+    group.setAttribute("role", "button");
+    group.setAttribute("aria-label", accessibleName);
+    group.addEventListener("click", event => onAction(event, graphId, box.node, box.key, action));
+    group.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onAction(event, graphId, box.node, box.key, action);
+      }
+    });
+  }
+
+  function drawNode(box, graphId, x, y, inside, layer, onAction) {
+    const node = box.node;
+    const group = element("g", {
+      class: "flow-shape kind-" + node.kind,
+      transform: "translate(" + x + " " + y + ")",
+      "data-key": box.key,
+      "data-kind": node.kind,
+    });
+    group.append(element("title", {}, node.label));
+    if (box.terminal) {
+      group.append(element("rect", { class: "flow-hit", x: 18, width: box.width - 36, height: box.height }));
+      group.append(element("circle", { class: "flow-body", cx: 38, cy: box.height / 2, r: TERMINAL_RADIUS }));
+      if (node.kind === "end") {
+        group.append(element("circle", { class: "flow-end-ring", cx: 38, cy: box.height / 2, r: 7 }));
+      }
+    } else if (node.kind === "decision") {
+      const corners = ["24,0", (box.width - 24) + ",0", box.width + "," + box.height / 2,
+        (box.width - 24) + "," + box.height, "24," + box.height, "0," + box.height / 2];
+      group.append(element("polygon", { class: "flow-body", points: corners.join(" ") }));
+    } else {
+      group.append(element("rect", { class: "flow-body", width: box.width, height: box.height, rx: 8 }));
+    }
+    const text = element("text", {
+      class: "flow-node-label",
+      x: box.terminal ? 58 : box.width / 2,
+      "text-anchor": box.terminal ? "start" : "middle",
+      "dominant-baseline": "middle",
+    });
+    box.lines.forEach((line, index) => {
+      text.append(element("tspan", {
+        x: box.terminal ? 58 : box.width / 2,
+        y: box.height / 2 + (index - (box.lines.length - 1) / 2) * 19,
+      }, line));
+    });
+    group.append(text);
+    if (node.target || node.source || node.detail || (box.terminal && !inside)) {
+      if (node.target) {
+        group.append(element("text", {
+          x: box.width - 17, y: 17, class: "flow-action-mark", "text-anchor": "middle",
+        }, "↗"));
+      }
+      bindAction(group, graphId, box, "node", onAction);
+    }
+    layer.append(group);
+  }
+
+  function drawDiagram(diagram, dx, dy, depth, layers, onAction) {
+    for (const box of diagram.items.values()) {
+      const { x, y } = world(box, dx, dy);
+      if (!box.child) {
+        drawNode(box, diagram.graph.id, x, y, depth > 0, layers.nodes, onAction);
+        continue;
+      }
+      const frame = element("g", {
+        "data-key": box.key,
+        "data-kind": "frame",
+        "data-frame": "true",
+      });
+      frame.append(element("rect", {
+        class: "flow-frame",
+        x, y, width: box.width, height: box.height, rx: 10,
+      }));
+      layers.frames.append(frame);
+      const caption = element("g", {
+        class: "flow-frame-label",
+        transform: "translate(" + (x + 12) + " " + (y + 9) + ")",
+        "data-collapse": box.key,
+      });
+      caption.append(element("title", {}, "收起 " + box.node.label));
+      caption.append(element("rect", { width: 30, height: 28, rx: 5 }));
+      caption.append(element("text", { x: 15, y: 15, "text-anchor": "middle" }, "−"));
+      caption.append(element("text", { x: 42, y: 15, class: "flow-frame-name" }, box.lines[0]));
+      bindAction(caption, diagram.graph.id, box, "collapse", onAction, "收起 " + box.node.label);
+      layers.nodes.append(caption);
+      const origin = childOrigin(box, dx, dy);
+      drawDiagram(box.child, origin.x, origin.y, depth + 1, layers, onAction);
+    }
+    for (const route of diagram.routes) drawRoute(route, dx, dy, layers.edges);
+  }
+
+  const style = [
+    '.flow-frame{fill:none;stroke:var(--flow-frame,#99a8b8);stroke-width:1.3;stroke-dasharray:6 4}',
+    '.flow-edge{fill:none;stroke:var(--flow-line,#627487);stroke-width:1.5;stroke-linejoin:round;pointer-events:none}',
+    '.flow-arrow{fill:var(--flow-line,#627487)}',
+    '.flow-edge-label{fill:var(--flow-ink,#2f4256);font:12px system-ui,sans-serif;paint-order:stroke;stroke:var(--flow-paper,#f9fbfc);stroke-width:4;stroke-linejoin:round;pointer-events:none}',
+    '.flow-body{fill:var(--flow-paper,#fff);stroke:var(--flow-border,#8b9dae);stroke-width:1.4}',
+    '.kind-call .flow-body,.kind-link .flow-body{fill:var(--flow-call,#e9f3fe);stroke:var(--flow-accent,#5384b4)}',
+    '.kind-decision .flow-body{fill:var(--flow-decision,#fff4de);stroke:var(--flow-decision-border,#b68a4e)}',
+    '.kind-start .flow-body{fill:var(--flow-accent,#3b74a7);stroke:var(--flow-accent,#3b74a7)}',
+    '.kind-end .flow-body{fill:var(--flow-paper,#fff);stroke:var(--flow-accent,#3b74a7)}',
+    '.flow-end-ring{fill:var(--flow-accent,#3b74a7)}',
+    '.flow-hit{fill:transparent}',
+    '.flow-node-label,.flow-action-mark,.flow-frame-label text{font:600 14px system-ui,sans-serif;fill:var(--flow-ink,#20364b);pointer-events:none}',
+    '.flow-action-mark{fill:var(--flow-accent,#3b74a7);font-size:13px}',
+    '.flow-shape[role=button],.flow-frame-label{cursor:pointer;outline:none}',
+    '.flow-shape[role=button]:is(:hover,:focus-visible) .flow-body{fill:var(--flow-hover,#d5eaff);stroke:var(--flow-active,#2a669b);stroke-width:2.5}',
+    '.flow-frame-label text{dominant-baseline:middle;paint-order:stroke;stroke:var(--flow-paper,#f9fbfc);stroke-width:3}',
+    '.flow-frame-label rect{fill:var(--flow-paper,#fff);stroke:var(--flow-border,#8b9dae)}',
+    '.flow-frame-label:is(:hover,:focus-visible) rect{fill:var(--flow-hover,#d5eaff);stroke:var(--flow-active,#2a669b);stroke-width:2}',
+  ].join("\n");
+
+  window.drawFlow = function drawFlow(svg, model, graphId, expanded, onAction) {
+    const graphs = new Map(model.graphs.map(graph => [graph.id, graph]));
+    const diagram = arrange(graphs, graphId, graphId, expanded);
+    const layers = { frames: element("g"), edges: element("g"), nodes: element("g") };
+    const defs = element("defs");
+    const marker = element("marker", {
+      id: "flow-arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6,
+      markerHeight: 6, orient: "auto-start-reverse",
+    });
+    marker.append(element("path", { class: "flow-arrow", d: "M 0 0 L 10 5 L 0 10 z" }));
+    defs.append(marker);
+    drawDiagram(diagram, 0, 0, 0, layers, onAction);
+    svg.replaceChildren(element("style", {}, style), defs, layers.frames, layers.edges, layers.nodes);
+    svg.setAttribute("viewBox", "0 0 " + diagram.width + " " + diagram.height);
+    svg.setAttribute("width", diagram.width);
+    svg.setAttribute("height", diagram.height);
+  };
+})();

@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>源码流程白板</title>
+<style>
+  :root {
+    color-scheme: light;
+    font: 14px/1.55 "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
+    color: #182c37;
+    background: #f7f9f8;
+    --panel: #fffffff5;
+    --muted: #526874;
+    --border: #d6e1e2;
+    --accent: #096c65;
+    --tint: #e5f3ef;
+    --shadow: 0 12px 32px #203d4513, 0 1px 4px #203d450d;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; }
+  button, a { font: inherit; }
+  button {
+    background: transparent;
+    color: inherit;
+    padding: 6px 9px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  button:hover { background: var(--tint); color: var(--accent); }
+  button:focus-visible, a:focus-visible { outline: 2px solid #278375; outline-offset: 3px; }
+  button:disabled { opacity: .4; cursor: default; background: transparent; color: inherit; }
+  a { color: var(--accent); }
+  .app-header {
+    height: 70px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    padding: 0 22px;
+    background: white;
+    border-bottom: 1px solid var(--border);
+  }
+  .header-context { min-width: 0; }
+  .brand { display: flex; gap: 9px; align-items: center; min-width: 0; }
+  .brand-icon {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    background: var(--tint);
+    border-radius: 7px;
+    color: var(--accent);
+  }
+  .brand h1 { font-size: 17px; line-height: 1.3; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .trail { display: flex; gap: 5px; align-items: center; margin: 1px 0 0 34px; white-space: nowrap; overflow: hidden; }
+  .trail button { font-size: 12px; padding: 0 2px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  .trail button[aria-current="page"] { color: var(--accent); font-weight: 650; }
+  .trail .origin-chip { margin-left: 5px; padding: 0 6px; background: var(--tint); color: var(--accent); }
+  .separator { color: #7a9098; }
+  .panel-controls { display: flex; align-items: center; gap: 4px; }
+  .panel-controls button[aria-expanded="true"] { background: var(--tint); color: var(--accent); }
+  #board { height: calc(100dvh - 70px); isolation: isolate; position: relative; overflow: hidden; }
+  #canvas {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background-color: #f7f9f8;
+    background-image: radial-gradient(#cbd9d8 .9px, transparent .9px);
+    background-size: 20px 20px;
+    cursor: grab;
+    touch-action: none;
+  }
+  #canvas.dragging { cursor: grabbing; }
+  #stage { position: absolute; top: 0; left: 0; transform-origin: top left; }
+  #diagram {
+    display: block;
+    max-width: none;
+    overflow: visible;
+    --flow-accent: #2e8179;
+    --flow-active: #096c65;
+    --flow-call: #eaf6f2;
+    --flow-hover: #d4eee5;
+    --flow-ink: #203744;
+  }
+  #diagram [data-key].board-target { filter: drop-shadow(0 0 5px #2d9f83); }
+  #diagram.route-in { animation: route-in 160ms ease-out both; }
+  @keyframes route-in { from { opacity: .45; translate: 0 5px; } to { opacity: 1; translate: 0 0; } }
+  @media (prefers-reduced-motion: reduce) { #diagram.route-in { animation: none; } }
+  .floating {
+    position: absolute;
+    z-index: 2;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(10px);
+  }
+  #directory[hidden], #inspector[hidden] { display: none; }
+  .panel-title {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    align-items: center;
+    padding: 10px 13px;
+    border-bottom: 1px solid #e5ecec;
+  }
+  .panel-title h2 { margin: 0; font-size: 13px; }
+  .panel-title button { color: var(--muted); font-size: 12px; }
+  #directory { left: 16px; top: 16px; width: 242px; max-height: calc(100% - 90px); display: flex; flex-direction: column; }
+  #tree { overflow: auto; padding: 9px 7px 12px; overscroll-behavior: contain; }
+  .tree-level { list-style: none; padding: 0; margin: 0; }
+  .tree-level .tree-level { margin-left: 13px; border-left: 1px solid #dce7e5; padding-left: 4px; }
+  .tree-line { display: flex; align-items: center; gap: 2px; }
+  .tree-toggle, .tree-spacer { flex: 0 0 21px; width: 21px; padding: 3px 0; color: var(--muted); }
+  .tree-label { padding: 5px 6px; flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; line-height: 1.4; }
+  .tree-label[aria-current="page"] { color: var(--accent); font-weight: 650; background: var(--tint); }
+  #inspector { right: 16px; top: 16px; width: 254px; max-height: calc(100% - 90px); display: flex; flex-direction: column; }
+  #details { overflow: auto; padding: 13px; overscroll-behavior: contain; }
+  #details h3 { margin: 0 0 7px; font-size: 15px; overflow-wrap: anywhere; }
+  #details p { margin: 7px 0; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
+  #details a { display: inline-block; margin-top: 5px; overflow-wrap: anywhere; }
+  .relation-list { margin: 6px 0 0; padding: 0; list-style: none; }
+  .relation-list li + li { margin-top: 6px; }
+  .relation-list button {
+    width: 100%;
+    text-align: left;
+    padding: 8px 9px;
+    background: #f3f7f6;
+    border-color: #e1eae9;
+    overflow-wrap: anywhere;
+  }
+  .relation-list button:hover { background: var(--tint); border-color: #bfdcd4; }
+  .relation-list small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+  .zoom-controls {
+    left: 50%;
+    bottom: 16px;
+    width: max-content;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+  }
+  .zoom-controls button { min-width: 30px; line-height: 1.2; white-space: nowrap; }
+  #zoom-label { min-width: 47px; text-align: center; color: var(--muted); font-size: 12px; }
+  .divider { width: 1px; height: 18px; margin: 0 1px; background: var(--border); }
+  #gestures { position: absolute; left: 17px; bottom: 18px; color: var(--muted); font-size: 12px; pointer-events: none; }
+  #gestures kbd { font: inherit; font-weight: 700; }
+  @media (max-width: 990px) { #gestures { display: none; } }
+  @media (max-width: 650px) {
+    .app-header { padding: 0 10px; gap: 4px; }
+    .panel-controls button { padding: 4px 5px; font-size: 12px; }
+    .brand h1 { font-size: 14px; }
+    .trail { margin-left: 3px; }
+    #directory { left: 8px; top: 8px; }
+    #inspector { right: 8px; top: 8px; }
+    #directory, #inspector { width: min(254px, 77vw); }
+  }
+</style>
+</head>
+<body>
+<header class="app-header">
+  <div class="header-context">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <circle cx="12" cy="4.5" r="2.2"></circle>
+          <path d="M12 7v3.5m-6 5v-2a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v2"></path>
+          <rect x="2.7" y="15.8" width="6.6" height="5.2" rx="1.1"></rect>
+          <rect x="14.7" y="15.8" width="6.6" height="5.2" rx="1.1"></rect>
+        </svg>
+      </span>
+      <h1 id="title"></h1>
+    </div>
+    <nav id="trail" class="trail" aria-label="当前图的位置"></nav>
+  </div>
+  <div class="panel-controls">
+    <button id="up" type="button" title="返回进入当前图的位置">返回</button>
+    <button id="directory-toggle" type="button" aria-controls="directory">目录</button>
+    <button id="inspector-toggle" type="button" aria-controls="inspector">说明</button>
+  </div>
+</header>
+<main id="board">
+  <div id="canvas">
+    <div id="stage">
+      <svg id="diagram" xmlns="http://www.w3.org/2000/svg" aria-labelledby="title"></svg>
+    </div>
+  </div>
+  <aside id="directory" class="floating" aria-labelledby="directory-title">
+    <div class="panel-title">
+      <h2 id="directory-title">流程目录</h2>
+      <button id="directory-close" type="button">收起</button>
+    </div>
+    <nav id="tree" aria-label="流程目录"></nav>
+  </aside>
+  <aside id="inspector" class="floating" aria-labelledby="inspector-title">
+    <div class="panel-title">
+      <h2 id="inspector-title">当前流程</h2>
+      <button id="inspector-close" type="button">收起</button>
+    </div>
+    <div id="details"></div>
+  </aside>
+  <div class="floating zoom-controls" role="group" aria-label="白板缩放">
+    <button id="zoom-out" type="button" aria-label="缩小">−</button>
+    <output id="zoom-label" aria-label="缩放比例"></output>
+    <button id="zoom-in" type="button" aria-label="放大">＋</button>
+    <span class="divider" aria-hidden="true"></span>
+    <button id="fit" type="button">适应白板</button>
+  </div>
+  <div id="gestures"><kbd>点击</kbd> 下钻　<kbd>Shift＋点击</kbd> 原位展开　<kbd>Ctrl＋点击</kbd> 查看源码</div>
+</main>
+<script id="board-data" type="application/json">__BOARD_DATA__</script>
+<script>/*__DIAGRAM_JS__*/</script>
+<script>
+(() => {
+  'use strict';
+
+  const byId = id => document.getElementById(id);
+  const model = JSON.parse(byId('board-data').textContent);
+  const graphs = new Map(model.graphs.map(graph => [graph.id, graph]));
+  const getNode = (graphId, id) => graphs.get(graphId).nodes.find(node => node.id === id);
+  const narrow = matchMedia('(max-width: 650px)');
+  const canvas = byId('canvas');
+  const stage = byId('stage');
+  const diagram = byId('diagram');
+  const directory = byId('directory');
+  const inspector = byId('inspector');
+  const details = byId('details');
+  const collapsed = new Set();
+  const callsTo = new Map();
+  const treeChildren = new Map();
+
+  for (const graph of model.graphs) {
+    if (graph.id !== model.root) {
+      const parent = graph.parent || model.root;
+      if (!treeChildren.has(parent)) treeChildren.set(parent, []);
+      treeChildren.get(parent).push(graph);
+    }
+    for (const node of graph.nodes.filter(node => node.kind === 'call')) {
+      if (!callsTo.has(node.target)) callsTo.set(node.target, []);
+      callsTo.get(node.target).push({ graph, node });
+    }
+  }
+
+  let active;
+  let expanded = new Set();
+  let view = { x: 0, y: 0, scale: 1 };
+  let drag;
+  let inspectedKey;
+  let pinned = false;
+  let revealTimer;
+
+  function element(tag, text, className) {
+    const item = document.createElement(tag);
+    if (text) item.textContent = text;
+    if (className) item.className = className;
+    return item;
+  }
+
+  function button(label, onClick, className) {
+    const item = element('button', label, className);
+    item.type = 'button';
+    item.addEventListener('click', onClick);
+    return item;
+  }
+
+  function setPanel(panel, shown) {
+    if (shown && narrow.matches) {
+      const other = panel === directory ? inspector : directory;
+      setPanel(other, false);
+    }
+    panel.hidden = !shown;
+    byId(panel.id + '-toggle').setAttribute('aria-expanded', String(shown));
+  }
+
+  for (const panel of [directory, inspector]) {
+    byId(panel.id + '-toggle').addEventListener('click', () => setPanel(panel, panel.hidden));
+    byId(panel.id + '-close').addEventListener('click', () => {
+      setPanel(panel, false);
+      byId(panel.id + '-toggle').focus();
+    });
+  }
+  setPanel(directory, !narrow.matches);
+  setPanel(inspector, !narrow.matches);
+
+  function ancestors(graphId) {
+    const list = [];
+    for (let id = graphId; id && graphs.has(id); id = graphs.get(id).parent || (id !== model.root && model.root)) {
+      list.unshift(graphs.get(id));
+    }
+    return list;
+  }
+
+  function renderTree() {
+    const tree = byId('tree');
+    const scrollTop = tree.scrollTop;
+
+    function branch(graph) {
+      const entry = element('li');
+      const line = element('div', '', 'tree-line');
+      const children = treeChildren.get(graph.id) || [];
+      if (children.length) {
+        const shown = !collapsed.has(graph.id);
+        const toggle = button(shown ? '▾' : '▸', () => {
+          if (shown) collapsed.add(graph.id);
+          else collapsed.delete(graph.id);
+          renderTree();
+          document.getElementById('tree-toggle-' + graph.id)?.focus();
+        }, 'tree-toggle');
+        toggle.id = 'tree-toggle-' + graph.id;
+        toggle.setAttribute('aria-expanded', String(shown));
+        toggle.setAttribute('aria-label', (shown ? '收起 ' : '展开 ') + graph.title);
+        line.append(toggle);
+      } else {
+        line.append(element('span', '', 'tree-spacer'));
+      }
+      const choose = button(graph.title, () => {
+        if (graph.id !== active.graphId) navigate(graph.id);
+        if (narrow.matches) setPanel(directory, false);
+      }, 'tree-label');
+      if (graph.id === active.graphId) choose.setAttribute('aria-current', 'page');
+      line.append(choose);
+      entry.append(line);
+      if (children.length && !collapsed.has(graph.id)) {
+        const childList = element('ul', '', 'tree-level');
+        childList.append(...children.map(branch));
+        entry.append(childList);
+      }
+      return entry;
+    }
+
+    const root = element('ul', '', 'tree-level');
+    root.append(branch(graphs.get(model.root)));
+    tree.replaceChildren(root);
+    tree.scrollTop = scrollTop;
+  }
+
+  function renderTrail() {
+    const trail = byId('trail');
+    const path = ancestors(active.graphId);
+    trail.replaceChildren();
+    for (const [index, graph] of path.entries()) {
+      if (index > 0) trail.append(element('span', '›', 'separator'));
+      const item = button(graph.title, () => {
+        if (graph.id !== active.graphId) navigate(graph.id);
+      });
+      item.title = graph.title;
+      if (graph.id === active.graphId) item.setAttribute('aria-current', 'page');
+      trail.append(item);
+    }
+    if (active.from) {
+      const from = active.from;
+      const origin = button('← ' + from.label, () => showOrigin(from), 'origin-chip');
+      origin.title = '来自 ' + graphs.get(from.graphId).title + ' / ' + from.label;
+      trail.append(origin);
+    }
+    byId('up').disabled = !active.from && active.graphId === model.root;
+  }
+
+  function sourceLink(source, label) {
+    const path = source.file + ':' + source.line;
+    if (!source.url || !source.url.startsWith('vscode://file/')) return element('p', label ? label + ' · ' + path : path);
+    const link = element('a', label ? label + ' · ' + path : path);
+    link.href = source.url;
+    link.title = '在 VS Code 打开 ' + path;
+    return link;
+  }
+
+  function renderGraphDetails() {
+    const graph = graphs.get(active.graphId);
+    byId('inspector-title').textContent = '当前流程';
+    details.replaceChildren(element('h3', graph.title));
+    if (active.from) {
+      const from = active.from;
+      details.append(element('p', '由「' + graphs.get(from.graphId).title + '」中的「' + from.label + '」进入'));
+      details.append(button(from.kind === 'call' ? '返回调用处' : '返回来源', () => showOrigin(from)));
+      if (from.source) details.append(sourceLink(from.source, from.kind === 'call' ? '调用语句' : '源码'));
+    }
+    if (graph.description) details.append(element('p', graph.description));
+  }
+
+  function nodeDetails(node, key, pin) {
+    pinned = pin;
+    inspectedKey = key;
+    byId('inspector-title').textContent = '流程步骤';
+    details.replaceChildren(element('h3', node.label));
+    if (node.detail) details.append(element('p', node.detail));
+    if (node.target) {
+      const canExpand = node.kind === 'call';
+      const target = graphs.get(node.target).title;
+      details.append(element('p', '进入 ' + target + (canExpand ? ' · Shift＋点击原位展开' : '')));
+    }
+    if (node.source) details.append(sourceLink(node.source, '源码'));
+  }
+
+  function showOrigin(from) {
+    navigate(from.hostGraphId, { focus: from.key, expanded: from.expanded });
+  }
+
+  function showRelations(node) {
+    pinned = true;
+    inspectedKey = active.graphId + '/' + node.id;
+    const start = node.kind === 'start';
+    byId('inspector-title').textContent = start ? '从哪里进入' : '接下来去哪';
+    details.replaceChildren(element('h3', node.label));
+    if (node.detail) details.append(element('p', node.detail));
+    const relationships = [];
+    for (const { graph, node: call } of callsTo.get(active.graphId) || []) {
+      if (start) {
+        relationships.push({ graphId: graph.id, nodeId: call.id, label: call.label, context: graph.title });
+      } else {
+        for (const edge of graph.edges.filter(edge => edge.from === call.id && edge.exit === node.id)) {
+          relationships.push({
+            graphId: graph.id,
+            nodeId: edge.to,
+            label: (edge.label ? edge.label + ' · ' : '') + getNode(graph.id, edge.to).label,
+            context: graph.title + ' / ' + call.label
+          });
+        }
+      }
+    }
+    for (const relation of node.relations || []) {
+      relationships.push({ graphId: relation.graph, nodeId: relation.node, label: relation.label, context: graphs.get(relation.graph).title });
+    }
+    if (relationships.length) {
+      const list = element('ul', '', 'relation-list');
+      for (const relation of relationships) {
+        const entry = element('li');
+        const item = button(relation.label, () => {
+          const focus = relation.nodeId ? relation.graphId + '/' + relation.nodeId : undefined;
+          navigate(relation.graphId, { focus });
+        });
+        item.append(element('small', relation.context));
+        entry.append(item);
+        list.append(entry);
+      }
+      details.append(list);
+    } else if (!node.detail) {
+      details.append(element('p', start ? '此处是已绘制范围的入口。' : '此处是已绘制范围的出口。'));
+    }
+    if (node.source) details.append(sourceLink(node.source, '源码'));
+    setPanel(inspector, true);
+  }
+
+  function transform() {
+    stage.style.transform = 'translate(' + view.x + 'px, ' + view.y + 'px) scale(' + view.scale + ')';
+    byId('zoom-label').value = Math.round(view.scale * 100) + '%';
+  }
+
+  function fit(opening = false) {
+    const bounds = diagram.viewBox.baseVal;
+    if (!bounds.width || !bounds.height) return;
+    const left = !narrow.matches && !directory.hidden ? directory.offsetWidth + 31 : 18;
+    const right = !narrow.matches && !inspector.hidden ? inspector.offsetWidth + 31 : 18;
+    const width = canvas.clientWidth - left - right;
+    const height = canvas.clientHeight - 82;
+    const fitted = Math.min(1.25, Math.max(.1, Math.min(width / bounds.width, height / bounds.height)));
+    const threshold = narrow.matches ? .6 : .75;
+
+    if (opening && fitted < threshold) {
+      const entry = targetFor(active.graphId + '/' + graphs.get(active.graphId).entry);
+      const diagramRect = diagram.getBoundingClientRect();
+      const entryRect = entry?.getBoundingClientRect();
+      const entryX = entryRect
+        ? (entryRect.left + entryRect.width / 2 - diagramRect.left) / view.scale
+        : bounds.width / 2;
+      const entryY = entryRect ? (entryRect.top - diagramRect.top) / view.scale : 0;
+      view.scale = narrow.matches ? .75 : .9;
+      view.x = left + width / 2 - entryX * view.scale;
+      view.y = 42 - entryY * view.scale;
+    } else {
+      view.scale = fitted;
+      view.x = left + (width - bounds.width * view.scale) / 2;
+      view.y = 16 + (height - bounds.height * view.scale) / 2;
+    }
+    transform();
+  }
+
+  function zoom(ratio, atX = canvas.clientWidth / 2, atY = canvas.clientHeight / 2) {
+    const next = Math.max(.1, Math.min(4, view.scale * ratio));
+    const actual = next / view.scale;
+    view.x = atX - (atX - view.x) * actual;
+    view.y = atY - (atY - view.y) * actual;
+    view.scale = next;
+    transform();
+  }
+
+  function targetFor(key, kind) {
+    return Array.from(diagram.querySelectorAll('[data-key]')).find(
+      item => item.dataset.key === key && (!kind || item.dataset.kind === kind)
+    );
+  }
+
+  function focusTarget(key) {
+    const target = targetFor(key);
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    const canvasRect = canvas.getBoundingClientRect();
+    const left = !narrow.matches && !directory.hidden ? directory.offsetWidth + 24 : 0;
+    const right = !narrow.matches && !inspector.hidden ? inspector.offsetWidth + 24 : 0;
+    view.x += canvasRect.left + (canvasRect.width + left - right) / 2 - (rect.left + rect.width / 2);
+    view.y += canvasRect.top + canvasRect.height / 2 - (rect.top + rect.height / 2);
+    transform();
+    clearTimeout(revealTimer);
+    target.classList.add('board-target');
+    revealTimer = setTimeout(() => target.classList.remove('board-target'), 2000);
+    if (target.hasAttribute('tabindex')) target.focus({ preventScroll: true });
+  }
+
+  function draw() {
+    window.drawFlow(diagram, model, active.graphId, expanded, action);
+  }
+
+  function toggleExpansion(key, opening, keyboard) {
+    const previous = targetFor(key, opening ? 'call' : 'frame');
+    const before = previous?.getBoundingClientRect();
+    if (opening) expanded.add(key);
+    else expanded.delete(key);
+    draw();
+    const current = targetFor(key, opening ? 'frame' : 'call');
+    if (before && current) {
+      const after = current.getBoundingClientRect();
+      view.x += before.left + before.width / 2 - (after.left + after.width / 2);
+      view.y += before.top - after.top;
+      transform();
+    }
+    if (keyboard) {
+      const focusable = opening
+        ? Array.from(diagram.querySelectorAll('[data-collapse]')).find(item => item.dataset.collapse === key)
+        : current;
+      focusable?.focus({ preventScroll: true });
+    }
+    active.expanded = Array.from(expanded);
+    history.replaceState(active, '');
+  }
+
+  function action(event, graphId, node, key, choice) {
+    if (choice === 'collapse') {
+      toggleExpansion(key, false, event.type === 'keydown');
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      if (node.source?.url?.startsWith('vscode://file/')) window.location.href = node.source.url;
+      return;
+    }
+    if (event.shiftKey && node.kind === 'call') {
+      toggleExpansion(key, true, event.type === 'keydown');
+      return;
+    }
+    if (node.target) {
+      navigate(node.target, {
+        from: {
+          graphId, key, kind: node.kind, label: node.label, source: node.source,
+          hostGraphId: active.graphId, expanded: Array.from(expanded)
+        }
+      });
+      if (event.type === 'keydown') byId('trail').querySelector('[aria-current]')?.focus();
+      return;
+    }
+    if (node.kind === 'start' || node.kind === 'end') {
+      if (key === active.graphId + '/' + node.id) {
+        showRelations(node);
+        if (event.type === 'keydown') (details.querySelector('button, a') || byId('inspector-close')).focus();
+      }
+      return;
+    }
+    nodeDetails(node, key, true);
+    setPanel(inspector, true);
+  }
+
+  function navigate(graphId, options = {}) {
+    const state = { graphId, ...options };
+    history.pushState(state, '', '#' + encodeURIComponent(graphId));
+    render(state);
+  }
+
+  function render(state) {
+    active = state;
+    expanded = new Set(state.expanded || []);
+    pinned = false;
+    inspectedKey = undefined;
+    for (const graph of ancestors(active.graphId)) collapsed.delete(graph.id);
+    renderTrail();
+    renderTree();
+    renderGraphDetails();
+    draw();
+    fit(!state.focus);
+    if (state.focus) focusTarget(state.focus);
+    diagram.classList.remove('route-in');
+    requestAnimationFrame(() => diagram.classList.add('route-in'));
+  }
+
+  function urlGraph() {
+    try {
+      const id = decodeURIComponent(window.location.hash.slice(1));
+      return graphs.has(id) ? id : model.root;
+    } catch {
+      return model.root;
+    }
+  }
+
+  window.addEventListener('popstate', event => {
+    const state = event.state;
+    render(state && graphs.has(state.graphId) ? state : { graphId: urlGraph() });
+  });
+
+  byId('up').addEventListener('click', () => {
+    if (active.from) showOrigin(active.from);
+    else navigate(graphs.get(active.graphId).parent || model.root);
+  });
+
+  diagram.addEventListener('pointerover', event => {
+    if (pinned) return;
+    const target = event.target.closest('[data-key][data-kind]');
+    if (!target || target.dataset.kind === 'frame' || target.dataset.key === inspectedKey) return;
+    const key = target.dataset.key;
+    const ids = key.split('/');
+    let graphId = ids.shift();
+    const nodeId = ids.pop();
+    for (const id of ids) graphId = getNode(graphId, id).target;
+    const node = getNode(graphId, nodeId);
+    if (node) nodeDetails(node, key, false);
+  });
+
+  canvas.addEventListener('pointerdown', event => {
+    if (event.button !== 0 && event.button !== 1) return;
+    if (event.button === 0 && event.target.closest('[role="button"], [data-kind]:not([data-kind="frame"])')) return;
+    drag = { pointer: event.pointerId, x: event.clientX - view.x, y: event.clientY - view.y };
+    canvas.setPointerCapture(event.pointerId);
+    canvas.classList.add('dragging');
+    if (event.button === 1) event.preventDefault();
+    if (pinned) {
+      pinned = false;
+      inspectedKey = undefined;
+      renderGraphDetails();
+    }
+  });
+
+  canvas.addEventListener('pointermove', event => {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    view.x = event.clientX - drag.x;
+    view.y = event.clientY - drag.y;
+    transform();
+  });
+
+  canvas.addEventListener('lostpointercapture', () => {
+    drag = undefined;
+    canvas.classList.remove('dragging');
+  });
+
+  canvas.addEventListener('wheel', event => {
+    event.preventDefault();
+    const bounds = canvas.getBoundingClientRect();
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bounds.height : 1);
+    zoom(Math.exp(-delta * .0016), event.clientX - bounds.left, event.clientY - bounds.top);
+  }, { passive: false });
+
+  byId('zoom-out').addEventListener('click', () => zoom(.8));
+  byId('zoom-in').addEventListener('click', () => zoom(1.25));
+  byId('fit').addEventListener('click', () => fit());
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && pinned) {
+      pinned = false;
+      inspectedKey = undefined;
+      renderGraphDetails();
+    }
+  });
+
+  document.title = model.title;
+  byId('title').textContent = model.title;
+  const restored = history.state;
+  const state = restored && graphs.has(restored.graphId) ? restored : { graphId: urlGraph() };
+  history.replaceState(state, '');
+  render(state);
+})();
+</script>
+</body>
+</html>
