@@ -75,6 +75,7 @@ def check_overview(overview, home, graphs, links, references):
     for layer in layers:
         ensure(isinstance(layer, dict), "invalid overview layer")
         title = required_text(layer, "title", "layer")
+        ensure(layer.get("layout", "standard") in ("standard", "compact", "separate"), f"{title}: invalid layer layout")
         modules = layer.get("modules")
         ensure(isinstance(modules, list) and modules, f"{title}: missing modules")
         for module in modules:
@@ -227,6 +228,8 @@ def main():
     parser.add_argument("--root", type=Path, help="source tree, defaults to model directory")
     parser.add_argument("--editor-root", type=Path, help="original tree when verifying against a readable mirror")
     parser.add_argument("--require-overview", action="store_true", help="require a layered landing page for a new board")
+    parser.add_argument("--full-scan", nargs=3, metavar=("INVENTORY", "SHA256", "COVERAGE"),
+                        help="validate a whole-repository inventory and its coverage before rendering")
     parser.add_argument("--reference", action="append", default=[], metavar="NAME.html=FILE",
                         help="embed a trusted, standalone local HTML board used by overview links")
     parser.add_argument("--out", type=Path, help="write a self-contained .html; omit to validate only")
@@ -235,7 +238,7 @@ def main():
     parser.add_argument("--ai-help", action="store_true")
     args = parser.parse_args()
     if args.ai_help:
-        print(json.dumps({"usage": "build.py MODEL [--root SOURCE] [--editor-root ORIGINAL] [--require-overview] [--reference NAME.html=FILE] [--out BOARD.html] [--json]", "exit_codes": {"0": "success", "1": "invalid model or IO", "2": "invalid arguments"}}))
+        print(json.dumps({"usage": "build.py MODEL [--root SOURCE] [--editor-root ORIGINAL] [--require-overview] [--full-scan INVENTORY SHA256 COVERAGE] [--reference NAME.html=FILE] [--out BOARD.html] [--json]", "exit_codes": {"0": "success", "1": "invalid model or IO", "2": "invalid arguments"}}))
         return 0
     if not args.model:
         parser.error("model is required")
@@ -243,9 +246,13 @@ def main():
         root = (args.root or args.model.parent).resolve()
         model = json.loads(args.model.read_text(encoding="utf-8-sig"))
         ensure(isinstance(model, dict) and "referenceHTML" not in model, "referenceHTML is reserved for the builder")
-        ensure(not args.require_overview or "overview" in model, "missing layered overview")
+        ensure(not (args.require_overview or args.full_scan) or "overview" in model, "missing layered overview")
         refs = reference_files(args.reference)
         result = validate(model, root, (args.editor_root or root).resolve(), refs)
+        if args.full_scan:
+            from check_coverage import audit
+            inventory, digest, coverage = args.full_scan
+            result["inventory"] = audit(Path(inventory), root, digest, model, Path(coverage))
         if args.out:
             out = args.out.resolve()
             ensure(out.suffix.lower() == ".html", "output requires .html suffix")
@@ -255,6 +262,8 @@ def main():
                     if n.get("source"):
                         ensure((root / n["source"]["file"]).resolve() != out, "output collides with a source file")
             ensure(out not in refs.values(), "output collides with a reference board")
+            if args.full_scan:
+                ensure(out not in (Path(inventory).resolve(), Path(coverage).resolve()), "output collides with audit input")
             if refs:
                 model["referenceHTML"] = {key: path.read_text(encoding="utf-8-sig") for key, path in refs.items()}
             content = render(model)

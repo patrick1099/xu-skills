@@ -35,6 +35,6 @@
 ]}
 ```
 
-将上例放进根对象的 `overview` 字段。每层可补 `description` 和层间关系 `connection`。模块可在 `links` 中列出若干 `{"label":"子功能","target":"图ID"}`。根图可以只含 `id,title,nodes:[],edges:[]`，由分层首页提供实际入口。模块卡的排列表示职责归属，层间箭头只绘制有依据的关系。
+将上例放进根对象的 `overview` 字段。每层可补 `description` 和层间关系 `connection`。模块可在 `links` 中列出若干 `{"label":"子功能","target":"图ID"}`。根图可以只含 `id,title,nodes:[],edges:[]`，由分层首页提供实际入口。模块卡的排列表示职责归属，层间箭头只绘制有依据的关系。可选的层字段 layout 接受 standard（常规模块卡）、compact（紧凑模块块）或 separate（独立工程强调层），默认为 standard。
 
 复用已有的可信独立 HTML 时，模块或其子入口用 `href:"board.html#route"` 代替 `target`，构建时显式传入 `--reference "board.html=path/to/board.html"`。生成文件内置参考页，可独立打开。对引用的哈希路由逐项检查：点击后应出现对应模块、返回后应回到首页；别名和文件存在只能证明装配成功。

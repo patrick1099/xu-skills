@@ -5,295 +5,233 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>源码流程白板</title>
 <style>
-  :root {
-    color-scheme: light;
-    font: 14px/1.55 "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
-    color: #182c37;
-    background: #f7f9f8;
-    --panel: #fffffff5;
-    --muted: #526874;
-    --border: #d6e1e2;
-    --accent: #096c65;
-    --tint: #e5f3ef;
-    --shadow: 0 12px 32px #203d4513, 0 1px 4px #203d450d;
-  }
-  *, *::before, *::after { box-sizing: border-box; }
-  body { margin: 0; overflow: hidden; }
-  button, a { font: inherit; }
-  button {
-    background: transparent;
-    color: inherit;
-    padding: 6px 9px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    cursor: pointer;
-    touch-action: manipulation;
-  }
-  button:hover { background: var(--tint); color: var(--accent); }
-  button:focus-visible, a:focus-visible { outline: 2px solid #278375; outline-offset: 3px; }
-  button:disabled { opacity: .4; cursor: default; background: transparent; color: inherit; }
-  a { color: var(--accent); }
-  .app-header {
-    height: 70px;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 12px;
-    padding: 0 22px;
-    background: white;
-    border-bottom: 1px solid var(--border);
-  }
-  .header-context { min-width: 0; }
-  .brand { display: flex; gap: 9px; align-items: center; min-width: 0; }
-  .brand-icon {
-    flex: none;
-    width: 26px;
-    height: 26px;
-    display: grid;
-    place-items: center;
-    background: var(--tint);
-    border-radius: 7px;
-    color: var(--accent);
-  }
-  .brand h1 { font-size: 17px; line-height: 1.3; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .trail { display: flex; gap: 5px; align-items: center; margin: 1px 0 0 34px; white-space: nowrap; overflow: hidden; }
-  .trail button { font-size: 12px; padding: 0 2px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
-  .trail button[aria-current="page"] { color: var(--accent); font-weight: 650; }
-  .trail .origin-chip { margin-left: 5px; padding: 0 6px; background: var(--tint); color: var(--accent); }
-  .separator { color: #7a9098; }
-  .panel-controls { display: flex; align-items: center; gap: 4px; }
-  .panel-controls button[aria-expanded="true"] { background: var(--tint); color: var(--accent); }
-  #board { height: calc(100dvh - 70px); isolation: isolate; position: relative; overflow: hidden; }
-  #board [hidden], .panel-controls [hidden] { display: none; }
-  #canvas {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    background-color: #f7f9f8;
-    background-image: radial-gradient(#cbd9d8 .9px, transparent .9px);
-    background-size: 20px 20px;
-    cursor: grab;
-    touch-action: none;
-  }
-  #canvas.dragging { cursor: grabbing; }
-  #overview {
-    position: absolute;
-    inset: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
-    background: #f7f9f8 radial-gradient(#cbd9d8 .9px, transparent .9px) 0 0 / 20px 20px;
-    padding: 22px 24px 40px;
-  }
-  #board.overview-with-directory #overview { left: 274px; }
-  .overview-content { max-width: 1120px; margin: 0 auto; }
-  .overview-heading { margin-bottom: 16px; }
-  .overview-heading h2 { margin: 0; font-size: 22px; font-weight: 750; }
-  .overview-heading p { margin: 3px 0 0; color: var(--muted); }
-  .overview-layer + .overview-layer { margin-top: 7px; }
-  .layer-band {
-    display: grid;
-    grid-template-columns: 124px minmax(0, 1fr);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: #f0f5f4;
-    overflow: clip;
-  }
-  .layer-heading {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 3px;
-    padding: 13px 12px;
-    background: #e4eeea;
-    border-right: 1px solid var(--border);
-  }
-  .layer-heading h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
-  .layer-heading p { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-  .layer-modules {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-    padding: 7px;
-  }
-  .layer-modules:has(> .module-card:nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  @media (min-width: 1060px) {
-    .layer-modules:has(> .module-card:nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  }
-  @media (max-width: 520px) {
-    .layer-modules:has(> .module-card:nth-child(2)) { grid-template-columns: minmax(0, 1fr); }
-  }
-  .module-card {
-    min-width: 0;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: #fff;
-  }
-  .module-card:has(.module-title a) { border-left: 3px solid #81ada6; }
-  .module-card:focus-within { border-color: #278375; }
-  .module-title { margin: 0; font-size: 14px; line-height: 1.4; }
-  .module-title a { display: flex; align-items: baseline; gap: 10px; justify-content: space-between; text-decoration: none; }
-  .module-title a:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .module-title .route-mark { flex: none; font-size: 12px; }
-  .module-card p { margin: 4px 0 0; color: var(--muted); font-size: 12px; white-space: pre-line; overflow-wrap: anywhere; }
-  .module-links { display: flex; flex-wrap: wrap; gap: 4px 11px; margin: 6px 0 0; padding: 0; list-style: none; }
-  .module-links a { display: inline-block; font-size: 12px; text-decoration-color: #b2ccc5; text-underline-offset: 2px; }
-  .module-links a:hover { text-decoration-color: currentColor; }
-  .layer-connection { margin: 0 0 4px; text-align: center; color: var(--muted); font-size: 12px; }
-  #reference { position: absolute; inset: 0; }
-  #reference iframe { display: block; width: 100%; height: 100%; border: 0; }
-  #overview.route-in { animation: route-in 160ms ease-out both; }
-  @media (prefers-reduced-motion: reduce) { #overview.route-in { animation: none; } }
-  #stage { position: absolute; top: 0; left: 0; transform-origin: top left; }
-  #diagram {
-    display: block;
-    max-width: none;
-    overflow: visible;
-    --flow-accent: #2e8179;
-    --flow-active: #096c65;
-    --flow-call: #eaf6f2;
-    --flow-hover: #d4eee5;
-    --flow-ink: #203744;
-  }
-  #diagram .flow-frame-name { pointer-events: auto; }
-  #diagram [data-key].board-target { filter: drop-shadow(0 0 5px #2d9f83); }
-  #diagram.route-in { animation: route-in 160ms ease-out both; }
-  @keyframes route-in { from { opacity: .45; translate: 0 5px; } to { opacity: 1; translate: 0 0; } }
-  @media (prefers-reduced-motion: reduce) { #diagram.route-in { animation: none; } }
-  .floating {
-    position: absolute;
-    z-index: 2;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 13px;
-    box-shadow: var(--shadow);
-    backdrop-filter: blur(10px);
-  }
-  #directory[hidden], #inspector[hidden] { display: none; }
-  #board.overview-open #inspector,
-  #board.overview-open .zoom-controls,
-  #board.overview-open #gestures,
-  #board.reference-open #directory { display: none; }
-  .panel-title {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    align-items: center;
-    padding: 10px 13px;
-    border-bottom: 1px solid #e5ecec;
-  }
-  .panel-title h2 { margin: 0; font-size: 13px; }
-  .panel-title button { color: var(--muted); font-size: 12px; }
-  #directory { left: 16px; top: 16px; width: 242px; max-height: calc(100% - 90px); display: flex; flex-direction: column; }
-  #tree { overflow: auto; padding: 9px 7px 12px; overscroll-behavior: contain; }
-  .tree-level { list-style: none; padding: 0; margin: 0; }
-  .tree-level .tree-level { margin-left: 13px; border-left: 1px solid #dce7e5; padding-left: 4px; }
-  .tree-line { display: flex; align-items: center; gap: 2px; }
-  .tree-toggle, .tree-spacer { flex: 0 0 21px; width: 21px; padding: 3px 0; color: var(--muted); }
-  .tree-label { padding: 5px 6px; flex: 1; min-width: 0; border-radius: 6px; text-align: left; overflow-wrap: anywhere; line-height: 1.4; }
-  a.tree-label { text-decoration: none; }
-  a.tree-label:hover { background: var(--tint); }
-  .tree-label[aria-current="page"] { color: var(--accent); font-weight: 650; background: var(--tint); }
-  #inspector { right: 16px; top: 16px; width: 254px; max-height: calc(100% - 90px); display: flex; flex-direction: column; }
-  #details { overflow: auto; padding: 13px; overscroll-behavior: contain; }
-  #details h3 { margin: 0 0 7px; font-size: 15px; overflow-wrap: anywhere; }
-  #details p { margin: 7px 0; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
-  #details a { display: inline-block; margin-top: 5px; overflow-wrap: anywhere; }
-  .relation-list { margin: 6px 0 0; padding: 0; list-style: none; }
-  .relation-list li + li { margin-top: 6px; }
-  .relation-list button {
-    width: 100%;
-    text-align: left;
-    padding: 8px 9px;
-    background: #f3f7f6;
-    border-color: #e1eae9;
-    overflow-wrap: anywhere;
-  }
-  .relation-list button:hover { background: var(--tint); border-color: #bfdcd4; }
-  .relation-list small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
-  .zoom-controls {
-    left: 50%;
-    bottom: 16px;
-    width: max-content;
-    transform: translateX(-50%);
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    padding: 3px;
-  }
-  .zoom-controls button { min-width: 30px; line-height: 1.2; white-space: nowrap; }
-  #zoom-label { min-width: 47px; text-align: center; color: var(--muted); font-size: 12px; }
-  .divider { width: 1px; height: 18px; margin: 0 1px; background: var(--border); }
-  #gestures { position: absolute; left: 17px; bottom: 18px; color: var(--muted); font-size: 12px; pointer-events: none; }
-  #gestures kbd { font: inherit; font-weight: 700; }
-  @media (max-width: 990px) { #gestures { display: none; } }
-  @media (max-width: 650px) {
-    .app-header { padding: 0 10px; gap: 4px; }
-    .panel-controls button { padding: 4px 5px; font-size: 12px; }
-    .brand h1 { font-size: 14px; }
-    .trail { margin-left: 3px; }
-    #directory { left: 8px; top: 8px; }
-    #inspector { right: 8px; top: 8px; }
-    #directory, #inspector { width: min(254px, 77vw); }
-    #overview { padding: 16px 12px 28px; }
-    .overview-heading h2 { font-size: 19px; }
-    .layer-band { grid-template-columns: 1fr; }
-    .layer-heading { padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--border); }
-  }
+.board,.panel{border:1px solid var(--line);border-radius:8px;background:var(--paper);min-width:0}
+.board{padding:13px 15px}
+.board-head,.panel-head{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 16px}
+.board-head{padding:2px 1px 10px}
+.band{display:grid;grid-template-columns:148px minmax(0,1fr);border:1px solid var(--line);border-radius:7px;background:#f4f8f7;overflow:hidden}
+.band + .band{margin-top:9px}
+.band-label{padding:12px;background:#e7efec;border-right:1px solid var(--line);display:flex;flex-direction:column;justify-content:center;gap:3px}
+.band-label small{color:var(--dim)}
+.band-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px}
+.band-grid.wide{grid-template-columns:repeat(2,minmax(0,1fr))}
+.band-grid.single{grid-template-columns:1fr}
+.card{display:grid;gap:5px;min-width:0;padding:9px 11px;background:var(--paper);border:1px solid var(--line);border-left:3px solid #75a199;border-radius:5px;color:var(--ink);overflow-wrap:anywhere}
+.card:hover,.card:focus-visible{background:#eaf5f1;color:var(--strong);border-color:#6c9c94;text-decoration:none}
+.card strong{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:16px}
+.card strong span{font-weight:400;color:var(--teal);font-size:14px}
+.card small{color:var(--dim);line-height:1.45}
+.chip-list{display:flex;gap:4px 10px;flex-wrap:wrap;margin:0;padding:0;list-style:none;color:var(--dim);font-size:12px}
+.chip-list li{border-bottom:1px solid #d9e9e5}
+.layer-arrow{display:flex;align-items:center;justify-content:center;gap:10px;font-size:13px;color:var(--dim);margin:4px 0;line-height:1.35}
+.layer-arrow b{font-size:18px;color:var(--teal);font-weight:400}
+.side a{display:block;font-size:14px;color:var(--ink);padding:6px 8px;border-radius:4px}
+.side a:hover{background:var(--wash);text-decoration:none}
+.source-list{margin:0;padding:10px 30px 13px;color:var(--dim);font-size:13px;overflow-wrap:anywhere}
+.source-box{font-size:14px}
+.source-box summary{cursor:pointer;color:var(--teal);width:max-content;max-width:100%}
+:root{color-scheme:light;--bg:#f5f7f6;--paper:#fff;--ink:#182c32;--dim:#4e636b;--line:#cbd8d8;--wash:#edf3f1;--teal:#006358;--strong:#123d42;--amber:#896426}
+html,body{height:100%;overflow:hidden}
+body{background:#f6f8f7}
+.whiteboard{position:fixed;inset:0;overflow:hidden;touch-action:none;user-select:none;cursor:grab;background-color:#f8faf9;background-image:radial-gradient(circle,#bdcdc7 0.85px,transparent 1.05px);background-size:16px 16px}
+.whiteboard.is-dragging,.whiteboard.is-dragging *{cursor:grabbing!important}
+.board-plane{position:absolute;top:0;left:0;width:max-content;transform-origin:0 0}
+.board-plane .architecture-plane{width:1090px}
+.board-plane .board{padding:13px 15px}
+.board-plane .card:hover,.board-plane .card:focus-visible{border-color:#26786c;background:#dcefe9}
+.board-plane .card{cursor:pointer}
+.floating{background:#fff;border:1px solid #cbd8d8;border-radius:9px;box-shadow:0 3px 18px #263c3720}
+.canvas-head{position:fixed;top:13px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 28px);z-index:2;padding:8px 15px;text-align:center}
+.canvas-head h1{font-size:clamp(16px,2vw,22px);letter-spacing:0;line-height:1.3}
+.canvas-head nav{justify-content:center;padding-top:4px;font-size:12px;gap:5px}
+.board-entry{display:flex;align-items:baseline;justify-content:center;flex-wrap:wrap;gap:2px 6px;max-width:min(650px,85vw);margin-top:6px;padding-top:5px;border-top:1px solid var(--line);color:var(--dim);font-size:12px;line-height:1.35}
+.board-entry .source-jump{white-space:nowrap}
+.source-route{display:block;margin-top:2px;color:var(--dim);font-size:12px;overflow-wrap:anywhere}
+.canvas-dock{position:fixed;top:88px;z-index:2;max-height:calc(100% - 149px);max-width:calc(100vw - 24px);overflow:auto;overscroll-behavior:contain}
+.canvas-dock[hidden]{display:none!important}
+.canvas-dock.left{left:14px;width:211px}
+.canvas-dock.right{right:14px;width:336px;padding:10px 12px}
+.canvas-dock.left .side{display:block;position:static;width:auto;max-height:none;border:0;padding:7px}
+.canvas-dock.right section{margin:10px 0 0}
+.canvas-dock.right h2{font-size:15px;margin:3px 0 6px}
+.canvas-dock.right .lead{font-size:13px}
+.canvas-dock.right details{margin:10px 0}
+.canvas-dock.right summary{font-size:14px;font-weight:650;color:var(--teal);cursor:pointer}
+.canvas-dock.right .line-table code,.canvas-dock.right .source-list code{font-size:12px}
+.canvas-dock.right .source-list{padding:5px 0 3px 18px;line-height:1.5}
+.canvas-dock.right .source-list li{margin:5px 0}
+.canvas-dock.right .source-card{min-height:66px;margin-top:8px;padding:7px 9px;border:1px solid #d1e2df;border-radius:6px;background:#edf5f2;overflow-wrap:anywhere}
+.source-card .source-label{font-size:12px;color:var(--dim)}
+.source-card .source-node{font-weight:650;font-size:14px}
+.source-card .source-jump{display:block;font-size:12px;margin-top:2px;overflow-wrap:anywhere}
+.source-card .source-help{display:block;color:var(--dim);font-size:12px;line-height:1.4}
+.canvas-tools{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:3;display:flex;align-items:center;max-width:calc(100vw - 25px);gap:3px;padding:4px;white-space:nowrap}
+.canvas-tools button{font:inherit;font-size:13px;color:#23433f;background:#fff;border:0;border-radius:5px;padding:6px 8px;cursor:pointer}
+.canvas-tools button:hover,.canvas-tools button:focus-visible,.canvas-tools button[aria-pressed=true]{background:#e8f2ee}
+.canvas-tools output{text-align:center;min-width:43px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+.canvas-tools .tool-divider{height:17px;width:1px;background:#dce7e4;margin-inline:2px}
+.canvas-guide{position:fixed;bottom:16px;right:15px;color:#435d57;background:#f6f8f7e8;font-size:12px;z-index:1;padding:4px 6px;border-radius:5px;pointer-events:none}
+@media(max-width:950px){.canvas-guide{display:none}.canvas-dock.right{width:310px}}
+@media(max-width:580px){.canvas-head{max-width:calc(100vw - 16px);top:8px;padding:6px 10px}.canvas-dock{top:76px}.canvas-dock.left{left:8px}.canvas-dock.right{right:8px}.canvas-tools{bottom:8px;gap:1px}.canvas-tools button{padding:5px 6px}}
+.canvas-dock.left{width:267px}
+.canvas-dock.left .side{padding:0 5px 6px;overflow:visible}
+.tree-tools{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:4px;padding:6px 3px 5px;background:#fff;border-bottom:1px solid #e0e9e6}
+.canvas-dock.left .tree-tools>a{flex:1;white-space:nowrap;font-weight:650}
+.tree-tools button,.tree-toggle{font:inherit;background:none;color:#406661;border:0;cursor:pointer;border-radius:4px}
+.tree-tools button{font-size:11px;white-space:nowrap;padding:5px 3px}
+.tree-tools button:hover,.tree-toggle:hover{background:#e1f1eb}
+.tree-branch{list-style:none;margin:0;padding:3px 0 0}
+.tree-branch[hidden]{display:none}
+.tree-branch .tree-branch{border-inline-start:1px solid #d7e4e0;margin-inline-start:10px;padding-inline-start:8px}
+.tree-row{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:start;gap:1px;margin:1px 0}
+.tree-toggle,.tree-leaf{width:20px;min-height:25px;display:grid;place-content:center;padding:0}
+.tree-toggle span{font-size:13px;line-height:1;transition:rotate 150ms ease}
+.tree-toggle[aria-expanded=true] span{rotate:90deg}
+.tree-leaf::before{content:'';width:4px;height:4px;border-radius:50%;background:#96aaa3}
+.canvas-dock.left .tree-link{font-size:13px;line-height:1.3;padding:5px 5px 5px 3px;overflow-wrap:anywhere}
+.tree-link[aria-current=page],.tree-tools>a[aria-current=page]{background:#e0f0ea;color:#006358;font-weight:700}
+.board-plane .diagram-enter{animation:diagram-arrive 185ms cubic-bezier(.22,.7,.3,1) both}
+@keyframes diagram-arrive{from{opacity:.14;translate:0 var(--diagram-offset,9px)}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:reduce){.board-plane .diagram-enter{animation:none}.tree-toggle span{transition:none}}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); font: 16px/1.6 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif; }
+a { color: var(--teal); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, a { font: inherit; }
+button { cursor: pointer; }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
+button:disabled { opacity: .45; cursor: default; }
+[hidden] { display: none !important; }
+h1, h2, h3, p { margin: 0; }
+h2 { font-size: 19px; line-height: 1.3; }
+h3 { font-size: 16px; line-height: 1.4; }
+small { font-size: 13px; }
+.muted { color: var(--dim); }
+.canvas-head { display: grid; gap: 8px; }
+.canvas-head h1 { overflow-wrap: anywhere; }
+.canvas-head nav { display: flex; align-items: baseline; flex-wrap: wrap; }
+.canvas-head nav [aria-current] { color: var(--ink); font-weight: 650; }
+.canvas-head button, .panel-title button, .source-card button {
+  background: transparent; border: 0; color: var(--teal); border-radius: 4px; padding: 0 3px;
+}
+.canvas-head button:hover, .panel-title button:hover, .source-card button:hover { background: var(--wash); }
+.canvas-tools button[aria-expanded=true] { background: #e8f2ee; }
+.source-card button { font-size: 13px; }
+.separator { color: var(--dim); }
+.board-head .muted { white-space: pre-line; overflow-wrap: anywhere; }
+.band-label small, .card small { white-space: pre-line; }
+.card strong a { display: flex; flex: 1; align-items: baseline; justify-content: space-between; gap: 6px; }
+.card strong a { color: var(--ink); }
+.card strong a:hover { text-decoration: none; }
+.board-plane .card { cursor: inherit; }
+.board-plane .card:has([data-primary-link]) { cursor: pointer; }
+.module-card:not(:has(a)):hover { background: var(--paper); border-color: var(--line); border-left-color: #75a199; }
+.card:focus-within { border-color: #26786c; background: #dcefe9; }
+.hw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.hw-label{padding:9px 11px;border:1px solid var(--line);background:#fbfcfc;border-radius:5px}
+.hw-label small{display:block;color:var(--dim);line-height:1.4;white-space:pre-line}
+a.hw-label:hover,a.hw-label:focus-visible{background:#eaf5f1;border-color:#6c9c94;text-decoration:none}
+.boot-band{margin-top:10px}
+.boot-band .band-label{background:#f3eee2}
+.boot-band .card{border-left-color:#a4874b}
+.chip-list a{color:var(--dim)}
+.line-table{width:100%;border-collapse:collapse;line-height:1.45}
+.line-table th,.line-table td{border-bottom:1px solid #dee7e6;padding:6px;text-align:left;vertical-align:top;overflow-wrap:anywhere;font-size:12px}
+.line-table th{background:#fbfcfc;font-weight:650}
+.line-table tr:last-child td{border-bottom:0}
+.line-table td:first-child{width:31%;font-weight:600}
+.line-table td{white-space:pre-line}
+#reference { position: fixed; inset: 76px 0 0; }
+#reference iframe { display: block; width: 100%; height: 100%; border: 0; }
+#tree { display: block; font-size: 13px; }
+#directory .panel-title { padding: 6px 3px 5px; }
+#directory .panel-title a { color: var(--ink); min-width: 0; }
+#directory .panel-title a[aria-current] { color: var(--teal); }
+#directory .panel-title a:not([aria-current]):hover { background: var(--wash); text-decoration: none; }
+.panel-title h2 { font-size: 14px; }
+.panel-title button { font-size: 11px; }
+#inspector .panel-title { position: absolute; right: 5px; top: 4px; }
+#summary { padding-right: 28px; }
+.tree-row:has(> .tree-label:only-child) { grid-template-columns: 1fr; }
+.tree-toggle span { display: inline-block; }
+.tree-label { border: 0; background: transparent; border-radius: 4px; text-align: left; color: var(--ink); }
+.tree-label:hover { background: var(--wash); }
+#details { font-size: 13px; }
+#details h3 { font-size: 14px; }
+#details p, #summary { white-space: pre-line; overflow-wrap: anywhere; }
+#details a { display: block; }
+.source-list li a { display: inline; }
+.canvas-dock.right .source-list li { margin: 5px 0; }
+.source-path { font: 12px/1.5 Consolas, monospace; overflow-wrap: anywhere; }
+.relation-list { margin: 6px 0 0; padding: 0; list-style: none; }
+.relation-list li + li { margin-top: 6px; }
+#details .relation-list button {
+  width: 100%; padding: 6px; text-align: left; background: #f6faf8; overflow-wrap: anywhere;
+}
+.relation-list small { display: block; color: var(--dim); font-size: 11px; }
+#diagram { display: block; max-width: none; overflow: visible; }
+#diagram .flow-frame-name { pointer-events: auto; }
+#diagram [data-key].board-target { filter: drop-shadow(0 0 5px #2d9f83); }
+@media(max-width:650px) {
+  .canvas-dock { max-width: min(100% - 16px, 86vw); }
+  .canvas-tools button { font-size: 12px; }
+}
 </style>
 </head>
 <body>
-<header class="app-header">
-  <div class="header-context">
-    <div class="brand">
-      <span class="brand-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-          <circle cx="12" cy="4.5" r="2.2"></circle>
-          <path d="M12 7v3.5m-6 5v-2a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v2"></path>
-          <rect x="2.7" y="15.8" width="6.6" height="5.2" rx="1.1"></rect>
-          <rect x="14.7" y="15.8" width="6.6" height="5.2" rx="1.1"></rect>
-        </svg>
-      </span>
-      <h1 id="title"></h1>
-    </div>
-    <nav id="trail" class="trail" aria-label="当前图的位置"></nav>
-  </div>
-  <div class="panel-controls">
-    <button id="up" type="button" title="返回进入当前图的位置">返回</button>
-    <button id="directory-toggle" type="button" aria-controls="directory">目录</button>
-    <button id="inspector-toggle" type="button" aria-controls="inspector">说明</button>
-  </div>
-</header>
 <main id="board">
-  <section id="overview" aria-labelledby="overview-title" hidden></section>
-  <section id="reference" aria-label="模块流程参考" hidden></section>
-  <div id="canvas">
-    <div id="stage">
+  <div id="canvas" class="whiteboard">
+    <div id="stage" class="board-plane">
+      <section id="overview" class="architecture-plane" aria-labelledby="overview-title" hidden></section>
       <svg id="diagram" xmlns="http://www.w3.org/2000/svg" aria-labelledby="title"></svg>
     </div>
   </div>
-  <aside id="directory" class="floating" aria-labelledby="directory-title">
-    <div class="panel-title">
-      <h2 id="directory-title">流程目录</h2>
-      <button id="directory-close" type="button">收起</button>
+  <section id="reference" aria-label="模块流程参考" hidden></section>
+  <header class="canvas-head floating">
+    <h1 id="title" tabindex="-1"></h1>
+    <nav id="trail" aria-label="当前图的位置" hidden></nav>
+    <div id="route-origin" class="board-entry" aria-label="本次流程来路" hidden></div>
+  </header>
+  <aside id="directory" class="canvas-dock left floating" aria-labelledby="directory-title">
+    <div class="side">
+      <div class="panel-title tree-tools">
+        <a id="directory-title" href="#overview">架构总览</a>
+        <button id="directory-expand" type="button">全展开</button>
+        <button id="directory-collapse" type="button">全收起</button>
+      </div>
+      <nav id="tree" aria-label="流程目录"></nav>
     </div>
-    <nav id="tree" aria-label="流程目录"></nav>
   </aside>
-  <aside id="inspector" class="floating" aria-labelledby="inspector-title">
-    <div class="panel-title">
-      <h2 id="inspector-title">当前流程</h2>
-      <button id="inspector-close" type="button">收起</button>
+  <aside id="inspector" class="canvas-dock right floating" aria-label="说明与源码">
+    <div class="panel-title tree-tools">
+      <button id="inspector-close" type="button" aria-label="收起说明与源码">×</button>
     </div>
-    <div id="details"></div>
+    <p id="summary" class="lead"></p>
+    <section id="details" class="source-card"></section>
+    <details id="step-details" open>
+      <summary>判断条件与处理</summary>
+      <table class="line-table">
+        <thead><tr><th scope="col">环节或条件</th><th scope="col">处理与结果</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+    <details id="sources" class="source-box" open>
+      <summary>本图的源码</summary>
+      <ul class="source-list"></ul>
+    </details>
   </aside>
-  <div class="floating zoom-controls" role="group" aria-label="白板缩放">
+  <div class="canvas-tools floating" role="group" aria-label="白板工具">
+    <button id="directory-toggle" type="button" aria-controls="directory">目录</button>
+    <span class="tool-divider" aria-hidden="true"></span>
     <button id="zoom-out" type="button" aria-label="缩小">−</button>
     <output id="zoom-label" aria-label="缩放比例"></output>
     <button id="zoom-in" type="button" aria-label="放大">＋</button>
-    <span class="divider" aria-hidden="true"></span>
-    <button id="fit" type="button">适应白板</button>
+    <button id="fit" type="button" aria-label="适应白板">适应画布</button>
+    <span class="tool-divider" aria-hidden="true"></span>
+    <button id="inspector-toggle" type="button" aria-controls="inspector">说明与源码</button>
+    <button id="up" type="button" title="返回进入当前图的位置" hidden>返回</button>
   </div>
-  <div id="gestures"><kbd>点击</kbd> 下钻　<kbd>Shift＋点击</kbd> 原位展开　<kbd>Ctrl＋点击</kbd> 查看源码</div>
+  <div id="gestures" class="canvas-guide">滚轮缩放　拖动平移　Shift＋左键展开　Ctrl＋左键看源码　点击圆点查看来源或去向</div>
 </main>
 <script id="board-data" type="application/json">__BOARD_DATA__</script>
 <script>/*__DIAGRAM_JS__*/</script>
@@ -336,6 +274,9 @@
     }
   }
 
+  const views = new Map();
+  const expansionViews = new Map();
+  const panelChoices = new Map();
   let active;
   let expanded = new Set();
   let view = { x: 0, y: 0, scale: 1 };
@@ -411,7 +352,7 @@
     item.addEventListener('click', event => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      const position = { overviewIndex: Number(item.dataset.overviewLink), overviewScroll: overview.scrollTop };
+      const position = { overviewIndex: Number(item.dataset.overviewLink) };
       history.replaceState({ ...active, ...position }, '');
       if (narrow.matches) setPanel(directory, false);
       if (entry.target) navigate(entry.target, { overviewOrigin: position });
@@ -421,76 +362,120 @@
   }
 
   function populateOverview(data) {
-    const content = element('div', '', 'overview-content');
-    const header = element('header', '', 'overview-heading');
-    const title = element('h2', data.title);
+    const content = element('section', '', 'board');
+    const header = element('div', '', 'board-head');
+    const title = element('h2', '程序总体框架');
     title.id = 'overview-title';
     header.append(title);
-    if (data.description) header.append(element('p', data.description));
+    if (data.description) header.append(element('small', data.description, 'muted'));
     content.append(header);
     for (const layer of data.layers) {
-      const section = element('section', '', 'overview-layer');
-      const band = element('div', '', 'layer-band');
-      const heading = element('header', '', 'layer-heading');
+      if (layer.connection) {
+        const connector = element('p', '', 'layer-arrow');
+        const arrow = element('b', '↕');
+        arrow.setAttribute('aria-hidden', 'true');
+        connector.append(arrow, layer.connection);
+        content.append(connector);
+      }
+      const isCompact = layer.layout === 'compact';
+      const band = element('section', '', layer.layout === 'separate' ? 'band boot-band' : 'band');
+      const heading = element('div', '', 'band-label');
       heading.append(element('h3', layer.title));
-      if (layer.description) heading.append(element('p', layer.description));
-      const modules = element('div', '', 'layer-modules');
+      if (layer.description) heading.append(element('small', layer.description));
+      const modules = element('div', '', isCompact || layer.modules.length === 1 ? 'band-grid single' : 'band-grid');
+      const grid = isCompact && layer.modules.length > 1 ? element('div', '', 'hw-grid') : modules;
+      if (grid !== modules) modules.append(grid);
       for (const module of layer.modules) {
-        const card = element('article', '', 'module-card');
-        const title = element('h4', '', 'module-title');
+        if (isCompact && !module.links?.length) {
+          const label = module.title + (module.target || module.href ? ' ↗' : '');
+          const tile = overviewLink(module, label) || element('div');
+          tile.className = 'hw-label';
+          tile.replaceChildren(element('strong', label));
+          if (module.description) tile.append(element('small', module.description));
+          grid.append(tile);
+          continue;
+        }
+        const card = element('article', '', 'card module-card');
+        const title = element('strong');
         const open = overviewLink(module, module.title);
         if (open) {
-          const mark = element('span', '↗', 'route-mark');
+          open.dataset.primaryLink = '';
+          const mark = element('span', '↗');
           mark.setAttribute('aria-hidden', 'true');
           open.append(mark);
           title.append(open);
+          card.addEventListener('click', event => {
+            if (!event.target.closest('a') && !event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey) open.click();
+          });
         } else {
           title.textContent = module.title;
         }
         card.append(title);
-        if (module.description) card.append(element('p', module.description));
-        const links = element('ul', '', 'module-links');
+        if (module.description) card.append(element('small', module.description));
+        const links = element('ul', '', 'chip-list');
         for (const link of module.links || []) {
           const item = overviewLink(link, link.label);
-          if (!item) continue;
           const row = element('li');
-          row.append(item);
+          row.append(item || link.label);
           links.append(row);
         }
         if (links.childElementCount) card.append(links);
-        modules.append(card);
+        grid.append(card);
       }
       band.append(heading, modules);
-      if (layer.connection) section.append(element('p', layer.connection, 'layer-connection'));
-      section.append(band);
-      content.append(section);
+      content.append(band);
     }
     overview.replaceChildren(content);
   }
 
-  function placeOverview() {
-    board.classList.toggle('overview-with-directory', !overview.hidden && !directory.hidden && !narrow.matches);
-  }
-
-  function setPanel(panel, shown) {
+  function setPanel(panel, shown, remember = false) {
     if (shown && narrow.matches) {
       const other = panel === directory ? inspector : directory;
       setPanel(other, false);
     }
+    if (remember) panelChoices.set(panel, shown);
     panel.hidden = !shown;
     byId(panel.id + '-toggle').setAttribute('aria-expanded', String(shown));
-    placeOverview();
+  }
+
+  function applyPanels() {
+    setPanel(directory, !active.referenceHref && (panelChoices.get(directory) ?? window.innerWidth >= 900));
+    setPanel(inspector, !active.referenceHref &&
+      (panelChoices.get(inspector) ?? (overview.hidden && window.innerWidth >= 1160)));
   }
 
   for (const panel of [directory, inspector]) {
-    byId(panel.id + '-toggle').addEventListener('click', () => setPanel(panel, panel.hidden));
-    byId(panel.id + '-close').addEventListener('click', () => {
-      setPanel(panel, false);
+    byId(panel.id + '-toggle').addEventListener('click', () => setPanel(panel, panel.hidden, true));
+    byId(panel.id + '-close')?.addEventListener('click', () => {
+      setPanel(panel, false, true);
       byId(panel.id + '-toggle').focus();
     });
   }
-  setPanel(directory, !narrow.matches);
-  setPanel(inspector, !narrow.matches);
+
+  const directoryHome = byId('directory-title');
+  directoryHome.href = routeURL(model.root);
+  directoryHome.addEventListener('click', event => {
+    if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    if (active.graphId !== model.root || active.referenceHref) navigate(model.root);
+    else fit(true);
+    if (narrow.matches) setPanel(directory, false);
+  });
+  byId('directory-expand').addEventListener('click', () => {
+    collapsed.clear();
+    for (const key of overviewBranches.keys()) overviewBranches.set(key, true);
+    renderTree();
+  });
+  byId('directory-collapse').addEventListener('click', () => {
+    for (const id of treeChildren.keys()) collapsed.add(id);
+    for (const [layerIndex, layer] of (model.overview?.layers || []).entries()) {
+      overviewBranches.set(String(layerIndex), false);
+      layer.modules.forEach((module, index) => {
+        if (module.links?.length) overviewBranches.set(layerIndex + '-' + index, false);
+      });
+    }
+    renderTree();
+  });
 
   function ancestors(graphId) {
     const list = [];
@@ -501,27 +486,29 @@
   }
 
   function renderOverviewTree() {
-    const root = element('ul', '', 'tree-level');
+    const root = element('ul', '', 'tree-branch');
     const rootEntry = element('li');
-    const rootLine = element('div', '', 'tree-line');
+    const rootLine = element('div', '', 'tree-row');
     const goToOverview = button(model.overview.title, () => {
-      overview.scrollTop = 0;
+      fit(true);
       if (narrow.matches) setPanel(directory, false);
-    }, 'tree-label');
+    }, 'tree-label tree-link');
     goToOverview.setAttribute('aria-current', 'page');
     rootLine.append(goToOverview);
     rootEntry.append(rootLine);
 
     function branch(key, title, control, children, expandedByDefault) {
       const entry = element('li');
-      const line = element('div', '', 'tree-line');
+      const line = element('div', '', 'tree-row');
       if (children) {
         const expanded = overviewBranches.get(key) ?? expandedByDefault;
-        const toggle = button(expanded ? '▾' : '▸', () => {
+        overviewBranches.set(key, expanded);
+        const toggle = button('', () => {
           overviewBranches.set(key, !expanded);
           renderTree();
           byId('overview-tree-' + key)?.focus();
         }, 'tree-toggle');
+        toggle.append(element('span', '▸'));
         toggle.id = 'overview-tree-' + key;
         toggle.setAttribute('aria-expanded', String(expanded));
         toggle.setAttribute('aria-label', (expanded ? '收起 ' : '展开 ') + title);
@@ -529,21 +516,21 @@
         entry.append(line);
         if (expanded) entry.append(children());
       } else {
-        line.append(element('span', '', 'tree-spacer'));
+        line.append(element('span', '', 'tree-leaf'));
         entry.append(line);
       }
-      if (control) control.classList.add('tree-label');
-      line.append(control || element('span', title, 'tree-label'));
+      if (control) control.classList.add('tree-label', 'tree-link');
+      line.append(control || element('span', title, 'tree-label tree-link'));
       return entry;
     }
 
-    const layers = element('ul', '', 'tree-level');
+    const layers = element('ul', '', 'tree-branch');
     for (const [layerIndex, layer] of model.overview.layers.entries()) {
       layers.append(branch(String(layerIndex), layer.title, null, () => {
-        const modules = element('ul', '', 'tree-level');
+        const modules = element('ul', '', 'tree-branch');
         for (const [moduleIndex, module] of layer.modules.entries()) {
           const children = module.links?.length ? () => {
-            const links = element('ul', '', 'tree-level');
+            const links = element('ul', '', 'tree-branch');
             for (const [linkIndex, link] of module.links.entries()) {
               links.append(branch(layerIndex + '-' + moduleIndex + '-' + linkIndex, link.label, overviewLink(link, link.label)));
             }
@@ -561,127 +548,163 @@
 
   function renderTree() {
     const tree = byId('tree');
-    const scrollTop = tree.scrollTop;
-    if (model.overview && active.graphId === model.root) {
+    const scrollTop = directory.scrollTop;
+    if (active.graphId === model.root && !active.referenceHref) directoryHome.setAttribute('aria-current', 'page');
+    else directoryHome.removeAttribute('aria-current');
+    if (model.overview && active.graphId === model.root && referenceSources.size) {
       tree.replaceChildren(renderOverviewTree());
-      tree.scrollTop = scrollTop;
+      directory.scrollTop = scrollTop;
       return;
     }
 
     function branch(graph) {
       const entry = element('li');
-      const line = element('div', '', 'tree-line');
+      const line = element('div', '', 'tree-row');
       const children = treeChildren.get(graph.id) || [];
       if (children.length) {
         const shown = !collapsed.has(graph.id);
-        const toggle = button(shown ? '▾' : '▸', () => {
+        const toggle = button('', () => {
           if (shown) collapsed.add(graph.id);
           else collapsed.delete(graph.id);
           renderTree();
           document.getElementById('tree-toggle-' + graph.id)?.focus();
         }, 'tree-toggle');
+        toggle.append(element('span', '▸'));
         toggle.id = 'tree-toggle-' + graph.id;
         toggle.setAttribute('aria-expanded', String(shown));
         toggle.setAttribute('aria-label', (shown ? '收起 ' : '展开 ') + graphTitle(graph));
         line.append(toggle);
       } else {
-        line.append(element('span', '', 'tree-spacer'));
+        line.append(element('span', '', 'tree-leaf'));
       }
       const choose = button(graphTitle(graph), () => {
         if (graph.id !== active.graphId) navigate(graph.id);
         if (narrow.matches) setPanel(directory, false);
-      }, 'tree-label');
+      }, 'tree-label tree-link');
       if (graph.id === active.graphId) choose.setAttribute('aria-current', 'page');
       line.append(choose);
       entry.append(line);
       if (children.length && !collapsed.has(graph.id)) {
-        const childList = element('ul', '', 'tree-level');
+        const childList = element('ul', '', 'tree-branch');
         childList.append(...children.map(branch));
         entry.append(childList);
       }
       return entry;
     }
 
-    const root = element('ul', '', 'tree-level');
-    root.append(branch(graphs.get(model.root)));
+    const root = element('ul', '', 'tree-branch');
+    root.append(...(treeChildren.get(model.root) || []).map(branch));
     tree.replaceChildren(root);
-    tree.scrollTop = scrollTop;
+    directory.scrollTop = scrollTop;
   }
 
   function renderTrail() {
+    const title = byId('title');
+    title.textContent = active.referenceLabel || graphTitle(graphs.get(active.graphId));
     const trail = byId('trail');
     const path = ancestors(active.graphId);
+    trail.hidden = !overview.hidden && !active.referenceHref;
     trail.replaceChildren();
     for (const [index, graph] of path.entries()) {
-      if (index > 0) trail.append(element('span', '›', 'separator'));
-      const item = button(graphTitle(graph), () => {
-        if (graph.id !== active.graphId || active.referenceHref) navigate(graph.id);
-      });
-      item.title = graphTitle(graph);
-      if (!active.referenceHref && graph.id === active.graphId) item.setAttribute('aria-current', 'page');
+      if (index > 0) trail.append(element('span', '/', 'separator'));
+      const current = !active.referenceHref && graph.id === active.graphId;
+      const label = graph.id === model.root && model.overview ? '架构总览' : graphTitle(graph);
+      const item = current ? element('span', label) : button(label, () => navigate(graph.id));
+      if (current) item.setAttribute('aria-current', 'page');
       trail.append(item);
     }
-    if (active.referenceHref) {
-      trail.append(element('span', '›', 'separator'), element('span', active.referenceLabel || '模块流程参考'));
-    }
+    if (active.referenceHref) trail.append(element('span', '›', 'separator'), element('span', title.textContent));
+    const origin = byId('route-origin');
+    origin.replaceChildren();
     if (active.from) {
       const from = active.from;
-      const origin = button('← ' + from.label, () => showOrigin(from), 'origin-chip');
-      origin.title = '来自 ' + graphs.get(from.graphId).title + ' / ' + from.label;
-      trail.append(origin);
+      origin.append(element('span', '来自'), button(graphs.get(from.graphId).title, () => showOrigin(from)),
+        element('span', '›', 'separator'), element('span', from.label));
+      if (from.source) origin.append(sourceLink(from.source));
     }
+    origin.hidden = !origin.childElementCount;
     const up = byId('up');
     const overviewReturn = active.referenceHref || active.overviewOrigin;
     up.textContent = overviewReturn ? '返回模块总览' : '返回';
-    up.disabled = !overviewReturn && !active.from && active.graphId === model.root;
+    up.hidden = !overviewReturn && !active.from;
   }
 
   function sourceLink(source, label) {
     const path = source.file + ':' + source.line;
-    if (!source.url || !source.url.startsWith('vscode://file/')) return element('p', label ? label + ' · ' + path : path);
-    const link = element('a', label ? label + ' · ' + path : path);
-    link.href = source.url;
-    link.title = '在 VS Code 打开 ' + path;
-    return link;
+    const clickable = source.url?.startsWith('vscode://file/');
+    const item = element(clickable ? 'a' : 'span', '', 'source-jump');
+    if (label) item.append(label + ' · ');
+    item.append(element('code', path, 'source-path'));
+    if (clickable) {
+      item.href = source.url;
+      item.title = '在 VS Code 打开 ' + path;
+    }
+    return item;
+  }
+
+  function renderGraphSources() {
+    const graph = graphs.get(active.graphId);
+    byId('summary').textContent = (!overview.hidden && model.overview.description) || graph.description || '';
+    const stepDetails = byId('step-details');
+    const table = stepDetails.querySelector('tbody');
+    table.replaceChildren();
+    for (const node of graph.nodes) {
+      if (!node.detail) continue;
+      const row = element('tr');
+      row.append(element('td', node.label), element('td', node.detail));
+      table.append(row);
+    }
+    stepDetails.hidden = !overview.hidden || !table.childElementCount;
+    const sources = byId('sources');
+    const list = sources.querySelector('ul');
+    list.replaceChildren();
+    for (const node of graph.nodes) {
+      if (!node.source) continue;
+      const row = element('li');
+      const link = sourceLink(node.source);
+      link.textContent = node.label;
+      if (!link.title) link.title = node.source.file + ':' + node.source.line;
+      row.append(link);
+      list.append(row);
+    }
+    sources.hidden = !overview.hidden || !list.childElementCount;
   }
 
   function renderGraphDetails() {
-    const graph = graphs.get(active.graphId);
-    byId('inspector-title').textContent = '当前流程';
-    details.replaceChildren(element('h3', graph.title));
-    if (active.from) {
-      const from = active.from;
-      details.append(element('p', '由「' + graphs.get(from.graphId).title + '」中的「' + from.label + '」进入'));
-      details.append(button(from.kind === 'call' ? '返回调用处' : '返回来源', () => showOrigin(from)));
-      if (from.source) details.append(sourceLink(from.source, from.kind === 'call' ? '调用语句' : '源码'));
-    }
-    if (graph.description) details.append(element('p', graph.description));
+    const isHome = !overview.hidden;
+    details.hidden = isHome;
+    details.replaceChildren(element('small', '节点与源码', 'source-label'),
+      element('span', '指向图中的块，查看它对应的源码。', 'source-help'));
+
   }
 
   function nodeDetails(node, key, pin) {
     pinned = pin;
     inspectedKey = key;
-    byId('inspector-title').textContent = '流程步骤';
-    details.replaceChildren(element('h3', node.label));
+    details.replaceChildren(element('small', '节点与源码', 'source-label'),
+      element('div', node.label, 'source-node'));
     if (node.detail) details.append(element('p', node.detail));
     if (node.target) {
       const canExpand = node.kind === 'call';
       const target = graphs.get(node.target).title;
       details.append(element('p', '进入 ' + target + (canExpand ? ' · Shift＋点击原位展开' : '')));
     }
-    if (node.source) details.append(sourceLink(node.source, '源码'));
+    if (node.source) {
+      details.append(sourceLink(node.source, '源码'));
+      details.append(element('small', 'Ctrl＋左键也可从图中打开', 'source-help'));
+    }
   }
 
   function showOrigin(from) {
-    navigate(from.hostGraphId, { focus: from.key, expanded: from.expanded });
+    navigate(from.hostGraphId, { ...from.returnTo, focus: from.key, expanded: from.expanded, preserveView: true });
   }
 
   function showRelations(node) {
     pinned = true;
     inspectedKey = active.graphId + '/' + node.id;
     const start = node.kind === 'start';
-    byId('inspector-title').textContent = start ? '从哪里进入' : '接下来去哪';
-    details.replaceChildren(element('h3', node.label));
+    details.replaceChildren(element('small', start ? '从哪里进入' : '接下来去哪', 'source-label'),
+      element('div', node.label, 'source-node'));
     if (node.detail) details.append(element('p', node.detail));
     const relationships = [];
     for (const { graph, node: call } of callsTo.get(active.graphId) || []) {
@@ -722,36 +745,31 @@
   }
 
   function transform() {
-    stage.style.transform = 'translate(' + view.x + 'px, ' + view.y + 'px) scale(' + view.scale + ')';
+    stage.style.transform = 'translate3d(' + view.x + 'px, ' + view.y + 'px, 0) scale(' + view.scale + ')';
     byId('zoom-label').value = Math.round(view.scale * 100) + '%';
   }
 
-  function fit(opening = false) {
-    const bounds = diagram.viewBox.baseVal;
-    if (!bounds.width || !bounds.height) return;
-    const left = !narrow.matches && !directory.hidden ? directory.offsetWidth + 31 : 18;
-    const right = !narrow.matches && !inspector.hidden ? inspector.offsetWidth + 31 : 18;
-    const width = canvas.clientWidth - left - right;
-    const height = canvas.clientHeight - 82;
-    const fitted = Math.min(1.25, Math.max(.1, Math.min(width / bounds.width, height / bounds.height)));
-    const threshold = narrow.matches ? .6 : .75;
+  function canvasBounds() {
+    const w = canvas.clientWidth;
+    const reserve = w >= 960;
+    return {
+      left: reserve && !directory.hidden ? directory.offsetWidth + 30 : 18,
+      right: reserve && !inspector.hidden ? w - inspector.offsetWidth - 30 : w - 18,
+      top: byId('title').closest('header').getBoundingClientRect().bottom + 25,
+      bottom: canvas.clientHeight - 76
+    };
+  }
 
-    if (opening && fitted < threshold) {
-      const entry = targetFor(active.graphId + '/' + graphs.get(active.graphId).entry);
-      const diagramRect = diagram.getBoundingClientRect();
-      const entryRect = entry?.getBoundingClientRect();
-      const entryX = entryRect
-        ? (entryRect.left + entryRect.width / 2 - diagramRect.left) / view.scale
-        : bounds.width / 2;
-      const entryY = entryRect ? (entryRect.top - diagramRect.top) / view.scale : 0;
-      view.scale = narrow.matches ? .75 : .9;
-      view.x = left + width / 2 - entryX * view.scale;
-      view.y = 42 - entryY * view.scale;
-    } else {
-      view.scale = fitted;
-      view.x = left + (width - bounds.width * view.scale) / 2;
-      view.y = 16 + (height - bounds.height * view.scale) / 2;
-    }
+  function fit(opening = false) {
+    const { left, right, top, bottom } = canvasBounds();
+    const onHome = !overview.hidden;
+    const width = onHome ? stage.offsetWidth : diagram.viewBox.baseVal.width;
+    const height = onHome ? stage.offsetHeight : diagram.viewBox.baseVal.height;
+    if (!width || !height) return;
+    const natural = Math.min((right - left) / width, (bottom - top) / height, 1.12);
+    view.scale = Math.max(opening && canvas.clientWidth >= 950 ? (onHome ? .81 : .66) : .1, natural);
+    view.x = left + (right - left - width * view.scale) / 2;
+    view.y = top + Math.max(0, (bottom - top - height * view.scale) / 2);
     transform();
   }
 
@@ -770,20 +788,34 @@
     );
   }
 
-  function focusTarget(key) {
+  function focusTarget(key, reposition = true) {
     const target = targetFor(key);
     if (!target) return;
-    const rect = target.getBoundingClientRect();
-    const canvasRect = canvas.getBoundingClientRect();
-    const left = !narrow.matches && !directory.hidden ? directory.offsetWidth + 24 : 0;
-    const right = !narrow.matches && !inspector.hidden ? inspector.offsetWidth + 24 : 0;
-    view.x += canvasRect.left + (canvasRect.width + left - right) / 2 - (rect.left + rect.width / 2);
-    view.y += canvasRect.top + canvasRect.height / 2 - (rect.top + rect.height / 2);
-    transform();
+    if (reposition) centerTarget(target);
     clearTimeout(revealTimer);
     target.classList.add('board-target');
     revealTimer = setTimeout(() => target.classList.remove('board-target'), 2000);
     if (target.hasAttribute('tabindex')) target.focus({ preventScroll: true });
+  }
+
+  function centerTarget(target, shrink = false) {
+    const rect = target.getBoundingClientRect();
+    const { left, right, top, bottom } = canvasBounds();
+    const width = rect.width / view.scale;
+    const height = rect.height / view.scale;
+    const x = (rect.left - view.x) / view.scale;
+    const y = (rect.top - view.y) / view.scale;
+    if (shrink && width && height) {
+      view.scale = Math.max(Math.min(view.scale, .48),
+        Math.min(view.scale, (right - left - 24) / width, (bottom - top - 20) / height));
+    }
+    view.x = (right + left - width * view.scale) / 2 - x * view.scale;
+    view.y = (bottom + top - height * view.scale) / 2 - y * view.scale;
+    transform();
+  }
+
+  function routeViewKey(state) {
+    return JSON.stringify([state.graphId, (state.expanded || []).slice().sort()]);
   }
 
   function draw() {
@@ -791,16 +823,31 @@
   }
 
   function toggleExpansion(key, opening, keyboard) {
-    const previous = targetFor(key, opening ? 'call' : 'frame');
-    const before = previous?.getBoundingClientRect();
-    if (opening) expanded.add(key);
-    else expanded.delete(key);
+    const frameKey = active.graphId + ':' + key;
+    const previous = targetFor(key, opening ? 'call' : 'frame')?.getBoundingClientRect();
+    if (opening) {
+      expansionViews.set(frameKey, { ...view });
+      expanded.add(key);
+    } else {
+      for (const id of expanded) {
+        if (id === key || id.startsWith(key + '/')) expanded.delete(id);
+      }
+    }
     draw();
     const current = targetFor(key, opening ? 'frame' : 'call');
-    if (before && current) {
+    const priorView = expansionViews.get(frameKey);
+    if (opening && current) {
+      centerTarget(current, true);
+    } else if (priorView) {
+      view = priorView;
+      for (const id of expansionViews.keys()) {
+        if (id === frameKey || id.startsWith(frameKey + '/')) expansionViews.delete(id);
+      }
+      transform();
+    } else if (previous && current) {
       const after = current.getBoundingClientRect();
-      view.x += before.left + before.width / 2 - (after.left + after.width / 2);
-      view.y += before.top - after.top;
+      view.x += previous.left + (previous.width - after.width) / 2 - after.left;
+      view.y += previous.top - after.top;
       transform();
     }
     if (keyboard) {
@@ -830,10 +877,11 @@
       navigate(node.target, {
         from: {
           graphId, key, kind: node.kind, label: node.label, source: node.source,
-          hostGraphId: active.graphId, expanded: Array.from(expanded)
+          hostGraphId: active.graphId, expanded: Array.from(expanded),
+          returnTo: { from: active.from, overviewOrigin: active.overviewOrigin }
         }
       });
-      if (event.type === 'keydown') byId('trail').querySelector('[aria-current]')?.focus();
+      if (event.type === 'keydown') byId('title').focus({ preventScroll: true });
       return;
     }
     if (node.kind === 'start' || node.kind === 'end') {
@@ -861,43 +909,56 @@
   }
 
   function render(state) {
+    if (active && !active.referenceHref) views.set(routeViewKey(active), { ...view });
     active = state;
     expanded = new Set(state.expanded || []);
     pinned = false;
     inspectedKey = undefined;
     for (const graph of ancestors(active.graphId)) collapsed.delete(graph.id);
-    renderTrail();
-    renderTree();
     const showingReference = Boolean(active.referenceHref);
     const showingOverview = Boolean(model.overview && active.graphId === model.root && !showingReference);
     reference.hidden = !showingReference;
     overview.hidden = !showingOverview;
-    canvas.hidden = showingOverview || showingReference;
-    byId('inspector-toggle').hidden = canvas.hidden;
-    byId('directory-toggle').hidden = showingReference;
-    board.classList.toggle('overview-open', canvas.hidden);
-    board.classList.toggle('reference-open', showingReference);
-    placeOverview();
+    canvas.hidden = showingReference;
+    diagram.hidden = showingOverview;
+    for (const id of ['inspector-toggle', 'directory-toggle', 'zoom-in', 'zoom-out', 'fit', 'zoom-label', 'gestures']) {
+      byId(id).hidden = showingReference;
+    }
+    renderTrail();
+    renderTree();
+    applyPanels();
+    if (!showingOverview && !directory.hidden) {
+      const chosen = byId('tree').querySelector('[aria-current]');
+      if (chosen) {
+        const link = chosen.getBoundingClientRect();
+        const pane = directory.getBoundingClientRect();
+        const header = directoryHome.parentElement.getBoundingClientRect();
+        if (link.top < header.bottom) directory.scrollTop += link.top - header.bottom;
+        if (link.bottom > pane.bottom) directory.scrollTop += link.bottom - pane.bottom;
+      }
+    }
     if (showingReference) {
       renderReference(active.referenceHref, active.referenceLabel);
       return;
     }
     reference.replaceChildren();
-    if (showingOverview) {
-      overview.scrollTop = active.overviewScroll || 0;
-      if (active.overviewIndex !== undefined) {
-        overview.querySelector('[data-overview-link="' + active.overviewIndex + '"]')?.focus({ preventScroll: true });
-      }
-      overview.classList.remove('route-in');
-      requestAnimationFrame(() => overview.classList.add('route-in'));
-      return;
-    }
+    renderGraphSources();
     renderGraphDetails();
-    draw();
-    fit(!state.focus);
-    if (state.focus) focusTarget(state.focus);
-    diagram.classList.remove('route-in');
-    requestAnimationFrame(() => diagram.classList.add('route-in'));
+    if (!showingOverview) draw();
+    const restored = views.get(routeViewKey(state));
+    if (restored) {
+      view = { ...restored };
+      transform();
+    } else {
+      fit(true);
+    }
+    if (showingOverview && active.overviewIndex !== undefined) {
+      overview.querySelector('[data-overview-link="' + active.overviewIndex + '"]')?.focus({ preventScroll: true });
+    }
+    if (state.focus && !showingOverview) focusTarget(state.focus, !restored || !state.preserveView);
+    const arrival = showingOverview ? overview : diagram;
+    arrival.classList.remove('diagram-enter');
+    requestAnimationFrame(() => arrival.classList.add('diagram-enter'));
   }
 
   function urlState() {
@@ -926,7 +987,10 @@
     else if (active.referenceHref || active.overviewOrigin) navigate(model.root, active.overviewOrigin);
     else navigate(graphs.get(active.graphId).parent || model.root);
   });
-  narrow.addEventListener('change', placeOverview);
+  window.addEventListener('resize', () => {
+    applyPanels();
+    if (!active.referenceHref) fit();
+  });
 
   diagram.addEventListener('pointerover', event => {
     if (pinned) return;
@@ -941,43 +1005,66 @@
     if (node) nodeDetails(node, key, false);
   });
 
+  let suppressClick = false;
   canvas.addEventListener('pointerdown', event => {
-    if (event.button !== 0 && event.button !== 1) return;
-    if (event.button === 0 && event.target.closest('[role="button"], [data-kind]:not([data-kind="frame"])')) return;
-    drag = { pointer: event.pointerId, x: event.clientX - view.x, y: event.clientY - view.y };
-    canvas.setPointerCapture(event.pointerId);
-    canvas.classList.add('dragging');
+    if ((event.button !== 0 && event.button !== 1) || event.ctrlKey || event.metaKey) return;
+    suppressClick = false;
+    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, origin: { ...view }, moved: false };
     if (event.button === 1) event.preventDefault();
-    if (pinned) {
-      pinned = false;
-      inspectedKey = undefined;
-      renderGraphDetails();
-    }
   });
 
   canvas.addEventListener('pointermove', event => {
     if (!drag || drag.pointer !== event.pointerId) return;
-    view.x = event.clientX - drag.x;
-    view.y = event.clientY - drag.y;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      suppressClick = true;
+      canvas.setPointerCapture(event.pointerId);
+      canvas.classList.add('is-dragging');
+    }
+    view.x = drag.origin.x + dx;
+    view.y = drag.origin.y + dy;
     transform();
   });
 
-  canvas.addEventListener('lostpointercapture', () => {
+  function stopDrag(event) {
+    if (drag?.pointer !== event.pointerId) return;
     drag = undefined;
-    canvas.classList.remove('dragging');
-  });
+    canvas.classList.remove('is-dragging');
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, stopDrag);
+  canvas.addEventListener('click', event => {
+    if (suppressClick) {
+      suppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    } else if (pinned && !event.target.closest('[data-key]')) {
+      pinned = false;
+      inspectedKey = undefined;
+      renderGraphDetails();
+    }
+  }, true);
 
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
     const bounds = canvas.getBoundingClientRect();
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bounds.height : 1);
-    zoom(Math.exp(-delta * .0016), event.clientX - bounds.left, event.clientY - bounds.top);
+    zoom(Math.exp(-Math.max(-400, Math.min(400, delta)) * .002), event.clientX - bounds.left, event.clientY - bounds.top);
   }, { passive: false });
 
   byId('zoom-out').addEventListener('click', () => zoom(.8));
   byId('zoom-in').addEventListener('click', () => zoom(1.25));
   byId('fit').addEventListener('click', () => fit());
+  function setModifiers(event) {
+    canvas.classList.toggle('shift-held', event.shiftKey);
+    canvas.classList.toggle('ctrl-held', event.ctrlKey || event.metaKey);
+  }
+  window.addEventListener('keyup', setModifiers);
+  window.addEventListener('blur', () => canvas.classList.remove('shift-held', 'ctrl-held'));
   document.addEventListener('keydown', event => {
+    setModifiers(event);
     if (event.key === 'Escape' && pinned) {
       pinned = false;
       inspectedKey = undefined;

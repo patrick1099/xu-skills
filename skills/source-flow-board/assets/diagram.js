@@ -4,10 +4,12 @@
   const NS = "http://www.w3.org/2000/svg";
   const SIDE_GAP = 56;
   const TOP = 26;
-  const FRAME_HEADER = 48;
+  const FRAME_HEADER = 54;
+  const FRAME_FOOTER = 41;
   const FRAME_PAD = 18;
+  const ROW_GAP = 34;
   const ROUTE_GAP = 15;
-  const TERMINAL_RADIUS = 13;
+  const TERMINAL_RADIUS = 8;
   const TERMINAL_LABEL_GAP = 20;
 
   function element(tag, attributes = {}, text) {
@@ -101,15 +103,17 @@
         lines,
         terminal,
         column: 0,
-        height: terminal ? Math.max(48, lines.length * 18 + 16) : Math.max(52, lines.length * 20 + 23),
-        width: terminal ? Math.max(190, terminalWidth) : (node.kind === "decision" ? 286 : 230),
+        height: terminal ? Math.max(38, lines.length * 18 + 16)
+          : node.kind === "decision" ? Math.max(82, lines.length * 22 + 42) : Math.max(52, lines.length * 20 + 23),
+        width: terminal ? Math.max(190, terminalWidth)
+          : node.kind === "decision" ? Math.max(286, Math.max(...lines.map(line => labelWidth(line))) * 1.8 + 55) : 230,
       };
       if (node.kind === "call" && expanded.has(nodeKey)) {
         box.child = arrange(graphs, node.target, nodeKey, expanded);
         const ends = box.child.graph.nodes.filter(item => item.kind === "end" &&
           graph.edges.some(edge => edge.from === node.id && edge.exit === item.id));
         box.ends = new Map(ends.map((end, index) => [end.id, index]));
-        box.height = FRAME_HEADER + box.child.height + FRAME_PAD;
+        box.height = FRAME_HEADER + box.child.height + FRAME_FOOTER;
         box.width = Math.max(264, box.child.width + 2 * FRAME_PAD + ROUTE_GAP * ends.length);
       }
       const rowIndex = levels.get(node.id);
@@ -132,7 +136,13 @@
     const leftRoutes = [];
     const rightRoutes = [];
     for (const route of routes) {
-      if (route.to.rowIndex - route.from.rowIndex === 1) continue;
+      if (route.to.rowIndex - route.from.rowIndex === 1) {
+        if (route.from.node.kind === "decision" && !route.to.child) {
+          route.allowSidePorts = !rows[route.from.rowIndex].outgoing.some(other =>
+            other !== route && other.from === route.from && other.to === route.to);
+        }
+        continue;
+      }
       const useLeft = route.from.column + route.to.column <
         (rows[route.from.rowIndex].boxes.length + rows[route.to.rowIndex].boxes.length) / 2 - 1;
       const gutter = useLeft ? leftRoutes : rightRoutes;
@@ -168,7 +178,9 @@
       });
       const arrivals = rows[index + 1]?.incoming.filter(route =>
         route.to.rowIndex - route.from.rowIndex !== 1) ?? [];
-      y += row.height + 45 + ROUTE_GAP * (slots.length + arrivals.length);
+      const trackCount = slots.length + arrivals.length;
+      const trackClearance = Math.min(2, Math.max(0, trackCount - 1)) * 10;
+      y += row.height + ROW_GAP + trackClearance + ROUTE_GAP * trackCount;
       arrivals.forEach((route, index) => {
         route.inY = y - 14 - index * ROUTE_GAP;
       });
@@ -183,7 +195,31 @@
     rightRoutes.forEach((route, index) => {
       route.gutterX = leftSpace + width + 12 + index * ROUTE_GAP;
     });
+    shortenForwardRoutes(routes, rows);
     return { graph, items, routes, lastRow: rows.length - 1, width: leftSpace + width + rightSpace, height: y - 21 };
+  }
+
+  function shortenForwardRoutes(routes, rows) {
+    const used = [];
+    for (const route of routes) {
+      const first = route.from.rowIndex;
+      const last = route.to.rowIndex;
+      if (last <= first + 1 || route.from.child || route.to.child) continue;
+      const fromX = center(route.from);
+      const toX = center(route.to);
+      const obstacles = rows.slice(first + 1, last).flatMap(row => row.boxes);
+      const tracks = [fromX, toX, (fromX + toX) / 2];
+      for (const box of obstacles) tracks.push(box.x - ROUTE_GAP, box.x + box.width + ROUTE_GAP);
+      const length = x => Math.abs(x - fromX) + Math.abs(x - toX);
+      const candidates = tracks.filter(x =>
+        length(x) < length(route.gutterX) &&
+        obstacles.every(box => x <= box.x - ROUTE_GAP || x >= box.x + box.width + ROUTE_GAP) &&
+        used.every(track => track.last <= first || track.first >= last || Math.abs(track.x - x) >= ROUTE_GAP));
+      if (!candidates.length) continue;
+      candidates.sort((a, b) => length(a) - length(b) || Math.abs(a - toX) - Math.abs(b - toX));
+      route.gutterX = candidates[0];
+      used.push({ first, last, x: route.gutterX });
+    }
   }
 
   function center(box) {
@@ -287,10 +323,26 @@
     return corners;
   }
 
+  function decisionPorts(from, to, dx, dy) {
+    const sourceAxis = dx + center(from);
+    const targetAxis = dx + center(to);
+    const inset = 18;
+    const left = Math.max(dx + from.x + inset, dx + to.x + inset);
+    const right = Math.min(dx + from.x + from.width - inset, dx + to.x + to.width - inset);
+    if (left > right || (to.terminal && (targetAxis < left || targetAxis > right))) return null;
+    const x = Math.max(left, Math.min(targetAxis, right));
+    const start = { x, y: dy + from.y + from.height - Math.abs(x - sourceAxis) * from.height / from.width };
+    const end = anchor(to, dx, dy, "top");
+    end.x = x;
+    if (to.node.kind === "decision") end.y += Math.abs(x - targetAxis) * to.height / to.width;
+    return { start, end };
+  }
+
   function drawRoute(route, dx, dy, layer) {
     const { edge, from, to } = route;
-    const source = startOfEdge(from, edge.exit, dx, dy);
-    const target = endOfEdge(to, dx, dy);
+    const ports = route.allowSidePorts ? decisionPorts(from, to, dx, dy) : null;
+    const source = ports ? { key: from.key, points: [ports.start] } : startOfEdge(from, edge.exit, dx, dy);
+    const target = ports ? { key: to.key, points: [ports.end] } : endOfEdge(to, dx, dy);
     const start = source.points.at(-1);
     const end = target.points[0];
     const exitY = dy + route.outY;
@@ -303,7 +355,8 @@
     points.push({ x: end.x, y: entryY }, ...target.points);
     const path = simplifyPath(points).map((point, index) => (index ? "L" : "M") + point.x + " " + point.y).join(" ");
     const link = element("path", {
-      class: "flow-edge",
+      class: "flow-edge" + (route.from.child || route.to.child ? " flow-slot-wire" : "")
+        + (route.from.child ? " flow-return-wire" : ""),
       d: path,
       "marker-end": "url(#flow-arrow)",
       "data-from": source.key,
@@ -315,11 +368,12 @@
       const segmentCenter = route.gutterX === undefined && Math.abs(end.x - start.x) >= 65
         ? (start.x + end.x) / 2
         : start.x + 12;
+      const labelOnLeft = ports && ports.start.x < dx + center(from);
       const label = element("text", {
-        x: segmentCenter,
-        y: exitY - 5,
+        x: ports ? ports.start.x + (labelOnLeft ? -8 : 8) : segmentCenter,
+        y: ports ? (ports.start.y + ports.end.y) / 2 : exitY - 5,
         class: "flow-edge-label",
-        "text-anchor": segmentCenter === start.x + 12 ? "start" : "middle",
+        "text-anchor": labelOnLeft ? "end" : segmentCenter === start.x + 12 ? "start" : "middle",
       }, edge.label);
       layer.append(label);
     }
@@ -345,6 +399,7 @@
       transform: "translate(" + x + " " + y + ")",
       "data-key": box.key,
       "data-kind": node.kind,
+      "data-source": node.source ? "" : "none",
     });
     group.append(element("title", {}, node.label));
     if (box.terminal) {
@@ -353,14 +408,14 @@
         width: axis + TERMINAL_RADIUS + 5, height: box.height }));
       group.append(element("circle", { class: "flow-body", cx: axis, cy: box.height / 2, r: TERMINAL_RADIUS }));
       if (node.kind === "end") {
-        group.append(element("circle", { class: "flow-end-ring", cx: axis, cy: box.height / 2, r: 7 }));
+        group.append(element("circle", { class: "flow-end-ring", cx: axis, cy: box.height / 2, r: 3.5 }));
       }
     } else if (node.kind === "decision") {
-      const corners = ["24,0", (box.width - 24) + ",0", box.width + "," + box.height / 2,
-        (box.width - 24) + "," + box.height, "24," + box.height, "0," + box.height / 2];
+      const corners = [box.width / 2 + ",0", box.width + "," + box.height / 2,
+        box.width / 2 + "," + box.height, "0," + box.height / 2];
       group.append(element("polygon", { class: "flow-body", points: corners.join(" ") }));
     } else {
-      group.append(element("rect", { class: "flow-body", width: box.width, height: box.height, rx: 8 }));
+      group.append(element("rect", { class: "flow-body", width: box.width, height: box.height, rx: 5 }));
     }
     const labelX = box.width / 2 + (box.terminal ? TERMINAL_LABEL_GAP : 0);
     const text = element("text", {
@@ -381,6 +436,11 @@
         group.append(element("text", {
           x: box.width - 17, y: 17, class: "flow-action-mark", "text-anchor": "middle",
         }, "↗"));
+        if (node.kind === "call") {
+          group.append(element("text", {
+            x: box.width - 17, y: 18, class: "flow-expand-mark", "text-anchor": "middle",
+          }, "+"));
+        }
       }
       bindAction(group, graphId, box, "node", onAction);
     }
@@ -422,24 +482,30 @@
   }
 
   const style = [
-    '.flow-frame{fill:none;stroke:var(--flow-frame,#99a8b8);stroke-width:1.3;stroke-dasharray:6 4}',
-    '.flow-edge{fill:none;stroke:var(--flow-line,#627487);stroke-width:1.5;stroke-linejoin:round;pointer-events:none}',
-    '.flow-arrow{fill:var(--flow-line,#627487)}',
-    '.flow-edge-label{fill:var(--flow-ink,#2f4256);font:12px system-ui,sans-serif;paint-order:stroke;stroke:var(--flow-paper,#f9fbfc);stroke-width:4;stroke-linejoin:round;pointer-events:none}',
-    '.flow-body{fill:var(--flow-paper,#fff);stroke:var(--flow-border,#8b9dae);stroke-width:1.4}',
-    '.kind-call .flow-body,.kind-link .flow-body{fill:var(--flow-call,#e9f3fe);stroke:var(--flow-accent,#5384b4)}',
-    '.kind-decision .flow-body{fill:var(--flow-decision,#fff4de);stroke:var(--flow-decision-border,#b68a4e)}',
-    '.kind-start .flow-body{fill:var(--flow-accent,#3b74a7);stroke:var(--flow-accent,#3b74a7)}',
-    '.kind-end .flow-body{fill:var(--flow-paper,#fff);stroke:var(--flow-accent,#3b74a7)}',
-    '.flow-end-ring{fill:var(--flow-accent,#3b74a7)}',
+    '.flow-frame{fill:none;stroke:#4a887a;stroke-width:1.6}',
+    '.flow-edge{fill:none;stroke:#58786f;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}',
+    '.flow-arrow{fill:#58786f}',
+    '.flow-slot-wire{stroke:#4a8a78;stroke-dasharray:5 3;stroke-width:1.6}',
+    '.flow-return-wire{stroke:#986f42;stroke-width:1.4}',
+    '.flow-edge-label{fill:#24433d;font:12px "Microsoft YaHei UI",system-ui,sans-serif;paint-order:stroke;stroke:#f8faf9;stroke-width:4;stroke-linejoin:round;pointer-events:none}',
+    '.flow-body{fill:#f8fbfa;stroke:#54766e;stroke-width:1.5}',
+    '.kind-call .flow-body,.kind-link .flow-body{fill:#edf5f2;stroke:#26796d}',
+    '.kind-decision .flow-body{fill:#fdf3d8;stroke:#8c6425}',
+    '.kind-start .flow-body,.flow-end-ring{fill:#214f45;stroke:#214f45}',
+    '.kind-end .flow-body{fill:#f8faf9;stroke:#214f45;stroke-width:1.6}',
     '.flow-hit{fill:transparent}',
-    '.flow-node-label,.flow-action-mark,.flow-frame-label text{font:600 14px system-ui,sans-serif;fill:var(--flow-ink,#20364b);pointer-events:none}',
-    '.flow-action-mark{fill:var(--flow-accent,#3b74a7);font-size:13px}',
+    '.flow-node-label,.flow-action-mark,.flow-expand-mark,.flow-frame-label text{font:15px "Microsoft YaHei UI",system-ui,sans-serif;fill:#24433d;pointer-events:none}',
+    '.flow-action-mark,.flow-expand-mark{fill:#006358}',
+    '.flow-expand-mark,.shift-held .kind-call .flow-action-mark{display:none}',
+    '.shift-held .kind-call .flow-expand-mark{display:inline;font-size:18px;font-weight:700}',
     '.flow-shape[role=button],.flow-frame-label{cursor:pointer;outline:none}',
-    '.flow-shape[role=button]:is(:hover,:focus-visible) .flow-body{fill:var(--flow-hover,#d5eaff);stroke:var(--flow-active,#2a669b);stroke-width:2.5}',
-    '.flow-frame-label text{dominant-baseline:middle;paint-order:stroke;stroke:var(--flow-paper,#f9fbfc);stroke-width:3}',
-    '.flow-frame-label rect{fill:var(--flow-paper,#fff);stroke:var(--flow-border,#8b9dae)}',
-    '.flow-frame-label:is(:hover,:focus-visible) rect{fill:var(--flow-hover,#d5eaff);stroke:var(--flow-active,#2a669b);stroke-width:2}',
+    '.flow-shape[role=button]:is(:hover,:focus-visible) .flow-body{fill:#d6eee7;stroke:#005950;stroke-width:2.5}',
+    '.kind-decision[role=button]:is(:hover,:focus-visible) .flow-body{fill:#ffebbc;stroke:#7c571c}',
+    '.ctrl-held .flow-shape[data-source=""]:hover .flow-body{fill:#e6efff;stroke:#385bad;stroke-width:2.4}',
+    '.flow-frame-label text{dominant-baseline:middle;paint-order:stroke;stroke:#f8faf9;stroke-width:3;fill:#244e43}',
+    '.flow-frame-label .flow-frame-name{font-size:16px;font-weight:700}',
+    '.flow-frame-label rect{fill:#eef6f2;stroke:#a9cbc0}',
+    '.flow-frame-label:is(:hover,:focus-visible) rect{fill:#d8ebe3;stroke:#367d6b}',
   ].join("\n");
 
   window.drawFlow = function drawFlow(svg, model, graphId, expanded, onAction) {

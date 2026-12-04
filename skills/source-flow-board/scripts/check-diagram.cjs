@@ -113,10 +113,8 @@ function checkDiagram(graphs, model, graphId, expanded) {
     const tail = rectangles.get(to);
     const [startX, startY] = points[0];
     const [endX, endY] = points.at(-1);
-    assert.ok(startY === head.bottom && startX > head.left && startX < head.right,
-      "Path " + from + " -> " + to + " does not leave the source shape");
-    assert.ok(endY === tail.top && endX > tail.left && endX < tail.right,
-      "Path " + from + " -> " + to + " does not reach the target shape");
+    assert.ok(onShape(head, startX, startY, false), "Path " + from + " -> " + to + " does not leave the source shape");
+    assert.ok(onShape(tail, endX, endY, true), "Path " + from + " -> " + to + " does not reach the target shape");
     for (const [key, rect] of rectangles) {
       if (from === key || to === key || from.startsWith(key + "/") || to.startsWith(key + "/")) continue;
       assert.ok(!points.slice(1).some((point, i) => crosses(rect, points[i], point)),
@@ -140,9 +138,16 @@ function readBounds(element) {
   if (shape.tag === "polygon") {
     const corners = shape.attrs.points.split(" ").map(corner => corner.split(",").map(Number));
     return { left: x, right: x + Math.max(...corners.map(corner => corner[0])),
-      top: y, bottom: y + Math.max(...corners.map(corner => corner[1])) };
+      top: y, bottom: y + Math.max(...corners.map(corner => corner[1])), diamond: true };
   }
   return { left: x, right: x + +shape.attrs.width, top: y, bottom: y + +shape.attrs.height };
+}
+
+function onShape(rect, x, y, entering) {
+  const width = rect.right - rect.left;
+  const offset = rect.diamond ? Math.abs(x - (rect.left + width / 2)) * (rect.bottom - rect.top) / width : 0;
+  const expected = entering ? rect.top + offset : rect.bottom - offset;
+  return x > rect.left && x < rect.right && Math.abs(y - expected) < 1e-6;
 }
 
 function crosses(rect, from, to) {
@@ -303,7 +308,13 @@ function checkBranchAlignment() {
     assert.equal(line.length, 2, from + " -> " + to + " should be a straight line");
     assert.ok(line.every(point => point[0] === axis));
   }
-  assert.equal(route("decide", "left")[1][1], route("decide", "right")[1][1], "Branches must share a fork");
+  const leftBranch = route("decide", "left");
+  const rightBranch = route("decide", "right");
+  for (const line of [leftBranch, rightBranch]) {
+    assert.equal(line.length, 2, "An unobstructed decision branch should drop straight from its diamond port");
+    assert.equal(line[0][0], line[1][0], "The decision branch ports must be vertically aligned");
+  }
+  assert.equal(leftBranch[0][0] + rightBranch[0][0], 2 * axis, "Decision ports must be symmetric");
   assert.equal(route("left", "join")[1][1], route("right", "join")[1][1], "Branches must share a merge");
 }
 
