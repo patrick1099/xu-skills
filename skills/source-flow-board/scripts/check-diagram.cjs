@@ -213,6 +213,7 @@ function verify(model) {
   const result = { graphs: graphs.size, callSites: 0, returns: 0, connections: 0, deepest: 0 };
   const paths = expansionPaths(graphs);
   for (const graph of graphs.values()) {
+    if (model.overview && graph.id === model.root && graph.nodes.length === 0) continue;
     checkDiagram(graphs, model, graph.id, new Set());
     const immediate = graph.nodes.filter(node => node.kind === "call").map(node => graph.id + "/" + node.id);
     const totals = checkDiagram(graphs, model, graph.id, new Set(immediate));
@@ -256,6 +257,56 @@ function regressionFixture() {
   return { root: "outer", graphs: [outer, main, worker, inner, leaf] };
 }
 
+function checkBranchAlignment() {
+  const graph = {
+    id: "branch",
+    entry: "begin",
+    nodes: [
+      { id: "begin", kind: "start", label: "Start press handling" },
+      { id: "decide", kind: "decision", label: "Which key was pressed?" },
+      { id: "left", kind: "step", label: "Handle user key" },
+      { id: "right", kind: "step", label: "Handle report key" },
+      { id: "join", kind: "step", label: "Clear key state" },
+      { id: "end", kind: "end", label: "Done" },
+    ],
+    edges: [
+      { from: "begin", to: "decide" },
+      { from: "decide", to: "left", label: "User key" },
+      { from: "decide", to: "right", label: "Report key" },
+      { from: "left", to: "join" },
+      { from: "right", to: "join" },
+      { from: "join", to: "end" },
+    ],
+  };
+  const svg = new SvgElement("svg");
+  window.drawFlow(svg, { graphs: [graph] }, graph.id, new Set(), () => {});
+  const elements = [...descendants(svg)];
+  const bounds = id => readBounds(elements.find(item => item.attrs["data-key"] === graph.id + "/" + id));
+  const x = id => {
+    const rect = bounds(id);
+    return (rect.left + rect.right) / 2;
+  };
+  const y = id => {
+    const rect = bounds(id);
+    return (rect.top + rect.bottom) / 2;
+  };
+  const route = (from, to) => elements.find(item =>
+    item.attrs["data-from"] === graph.id + "/" + from && item.attrs["data-to"] === graph.id + "/" + to
+  ).attrs.d.match(/[ML][^ML]+/g).map(point => point.slice(1).trim().split(/\s+/).map(Number));
+
+  const axis = x("decide");
+  for (const id of ["begin", "join", "end"]) assert.equal(x(id), axis, id + " must be centered on the main axis");
+  assert.equal(x("left") + x("right"), 2 * axis, "Branches must be symmetric around the main axis");
+  assert.equal(y("left"), y("right"), "Branches must occupy one row");
+  for (const [from, to] of [["begin", "decide"], ["join", "end"]]) {
+    const line = route(from, to);
+    assert.equal(line.length, 2, from + " -> " + to + " should be a straight line");
+    assert.ok(line.every(point => point[0] === axis));
+  }
+  assert.equal(route("decide", "left")[1][1], route("decide", "right")[1][1], "Branches must share a fork");
+  assert.equal(route("left", "join")[1][1], route("right", "join")[1][1], "Branches must share a merge");
+}
+
 function checkInvalidCalls() {
   const main = model => model.graphs.find(graph => graph.id === "main");
   const firstReturn = model => main(model).edges.find(edge => edge.from === "first");
@@ -289,6 +340,7 @@ try {
     const result = verify(model);
     if (regression) {
       assert.equal(result.deepest, 4);
+      checkBranchAlignment();
       checkInvalidCalls();
     }
     console.log(JSON.stringify(result));

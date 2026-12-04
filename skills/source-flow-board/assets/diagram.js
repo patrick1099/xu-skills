@@ -8,6 +8,7 @@
   const FRAME_PAD = 18;
   const ROUTE_GAP = 15;
   const TERMINAL_RADIUS = 13;
+  const TERMINAL_LABEL_GAP = 20;
 
   function element(tag, attributes = {}, text) {
     const item = document.createElementNS(NS, tag);
@@ -18,12 +19,20 @@
     return item;
   }
 
+  function labelWeight(character) {
+    return /[^\x00-\x7F]/u.test(character) ? 2 : 1;
+  }
+
+  function labelWidth(line, unit = 7.5) {
+    return Array.from(line).reduce((width, character) => width + labelWeight(character) * unit, 0);
+  }
+
   function splitLabel(text, limit = 30) {
     const lines = [];
     let line = "";
     let width = 0;
     for (const character of Array.from(text)) {
-      const size = /[^\x00-\x7F]/u.test(character) ? 2 : 1;
+      const size = labelWeight(character);
       if (character === "\n" || width + size > limit) {
         lines.push(line);
         line = "";
@@ -83,8 +92,9 @@
 
     for (const node of graph.nodes) {
       const nodeKey = key + "/" + node.id;
-      const lines = splitLabel(node.label);
       const terminal = node.kind === "start" || node.kind === "end";
+      const lines = splitLabel(node.label, terminal ? 22 : 30);
+      const terminalWidth = 2 * (TERMINAL_LABEL_GAP + 9 + Math.max(...lines.map(line => labelWidth(line))));
       const box = {
         node,
         key: nodeKey,
@@ -92,7 +102,7 @@
         terminal,
         column: 0,
         height: terminal ? Math.max(48, lines.length * 18 + 16) : Math.max(52, lines.length * 20 + 23),
-        width: node.kind === "decision" ? 286 : 230,
+        width: terminal ? Math.max(190, terminalWidth) : (node.kind === "decision" ? 286 : 230),
       };
       if (node.kind === "call" && expanded.has(nodeKey)) {
         box.child = arrange(graphs, node.target, nodeKey, expanded);
@@ -137,23 +147,28 @@
       row.height = Math.max(...row.boxes.map(box => box.height));
       width = Math.max(width, row.width);
     }
-    let y = TOP + rows[0].incoming.filter(route => route.from.rowIndex >= route.to.rowIndex).length * ROUTE_GAP;
-    for (let index = 0; index < rows.length; index++) {
-      const row = rows[index];
-      row.y = y;
+    for (const row of rows) {
       let x = leftSpace + (width - row.width) / 2;
       for (const box of row.boxes) {
         box.x = x;
-        box.y = y + (row.height - box.height) / 2;
-        box.rowBottom = y + row.height;
         x += box.width + SIDE_GAP;
       }
-      row.outgoing.forEach((route, index) => {
-        route.outY = y + row.height + 13 + (index + 1) * ROUTE_GAP;
+    }
+
+    let y = TOP + rows[0].incoming.filter(route => route.from.rowIndex >= route.to.rowIndex).length * ROUTE_GAP;
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      for (const box of row.boxes) {
+        box.y = y + (row.height - box.height) / 2;
+        box.rowBottom = y + row.height;
+      }
+      const slots = routeSlots(row);
+      slots.forEach((slot, index) => {
+        for (const route of slot) route.outY = y + row.height + 13 + (index + 1) * ROUTE_GAP;
       });
       const arrivals = rows[index + 1]?.incoming.filter(route =>
         route.to.rowIndex - route.from.rowIndex !== 1) ?? [];
-      y += row.height + 45 + ROUTE_GAP * (row.outgoing.length + arrivals.length);
+      y += row.height + 45 + ROUTE_GAP * (slots.length + arrivals.length);
       arrivals.forEach((route, index) => {
         route.inY = y - 14 - index * ROUTE_GAP;
       });
@@ -171,6 +186,40 @@
     return { graph, items, routes, lastRow: rows.length - 1, width: leftSpace + width + rightSpace, height: y - 21 };
   }
 
+  function center(box) {
+    return box.x + box.width / 2;
+  }
+
+  function routeSlots(row) {
+    const adjacent = row.outgoing.filter(route =>
+      route.to.rowIndex === route.from.rowIndex + 1 && !route.from.child && !route.to.child);
+    const paired = new Map();
+    for (const route of adjacent) {
+      if (paired.has(route)) continue;
+      const mate = adjacent.find(other => {
+        if (other === route || paired.has(other)) return false;
+        if (route.from === other.from) {
+          return (center(route.to) - center(route.from)) * (center(other.to) - center(route.from)) < 0;
+        }
+        if (route.to === other.to) {
+          return (center(route.from) - center(route.to)) * (center(other.from) - center(route.to)) < 0;
+        }
+        return false;
+      });
+      if (mate) {
+        paired.set(route, mate);
+        paired.set(mate, route);
+      }
+    }
+    const assigned = new Set();
+    return row.outgoing.flatMap(route => {
+      if (assigned.has(route)) return [];
+      const mate = paired.get(route);
+      if (mate) assigned.add(mate);
+      return [mate ? [route, mate] : [route]];
+    });
+  }
+
   function world(box, dx, dy) {
     return { x: box.x + dx, y: box.y + dy };
   }
@@ -182,7 +231,7 @@
   function anchor(box, dx, dy, edgeSide) {
     const location = world(box, dx, dy);
     return {
-      x: location.x + (box.terminal ? 25 + TERMINAL_RADIUS : box.width / 2),
+      x: location.x + box.width / 2,
       y: location.y + (edgeSide === "top"
         ? (box.terminal ? box.height / 2 - TERMINAL_RADIUS : 0)
         : (box.terminal ? box.height / 2 + TERMINAL_RADIUS : box.height)),
@@ -212,9 +261,7 @@
     const terminal = box.child.items.get(box.child.graph.entry);
     const point = anchor(terminal, origin.x, origin.y, "top");
     const frame = world(box, dx, dy);
-    const captionEnd = frame.x + 59 + Array.from(box.lines[0]).reduce(
-      (width, character) => width + (/[^\x00-\x7F]/u.test(character) ? 14 : 7.5), 0,
-    );
+    const captionEnd = frame.x + 59 + labelWidth(box.lines[0]);
     if (point.x > captionEnd + 12) {
       return { key: terminal.key, points: [{ x: point.x, y: frame.y }, point] };
     }
@@ -224,6 +271,20 @@
       key: terminal.key,
       points: [{ x: entryX, y: frame.y }, { x: entryX, y: bendY }, { x: point.x, y: bendY }, point],
     };
+  }
+
+  function simplifyPath(points) {
+    const corners = [];
+    for (const point of points) {
+      const last = corners.at(-1);
+      const prior = corners.at(-2);
+      if (last && last.x === point.x && last.y === point.y) continue;
+      if (prior && ((prior.x === last.x && last.x === point.x) || (prior.y === last.y && last.y === point.y))) {
+        corners.pop();
+      }
+      corners.push(point);
+    }
+    return corners;
   }
 
   function drawRoute(route, dx, dy, layer) {
@@ -240,7 +301,7 @@
       points.push({ x: gutterX, y: exitY }, { x: gutterX, y: entryY });
     }
     points.push({ x: end.x, y: entryY }, ...target.points);
-    const path = points.map((point, index) => (index ? "L" : "M") + point.x + " " + point.y).join(" ");
+    const path = simplifyPath(points).map((point, index) => (index ? "L" : "M") + point.x + " " + point.y).join(" ");
     const link = element("path", {
       class: "flow-edge",
       d: path,
@@ -287,10 +348,12 @@
     });
     group.append(element("title", {}, node.label));
     if (box.terminal) {
-      group.append(element("rect", { class: "flow-hit", x: 18, width: box.width - 36, height: box.height }));
-      group.append(element("circle", { class: "flow-body", cx: 38, cy: box.height / 2, r: TERMINAL_RADIUS }));
+      const axis = box.width / 2;
+      group.append(element("rect", { class: "flow-hit", x: axis - TERMINAL_RADIUS - 5,
+        width: axis + TERMINAL_RADIUS + 5, height: box.height }));
+      group.append(element("circle", { class: "flow-body", cx: axis, cy: box.height / 2, r: TERMINAL_RADIUS }));
       if (node.kind === "end") {
-        group.append(element("circle", { class: "flow-end-ring", cx: 38, cy: box.height / 2, r: 7 }));
+        group.append(element("circle", { class: "flow-end-ring", cx: axis, cy: box.height / 2, r: 7 }));
       }
     } else if (node.kind === "decision") {
       const corners = ["24,0", (box.width - 24) + ",0", box.width + "," + box.height / 2,
@@ -299,15 +362,16 @@
     } else {
       group.append(element("rect", { class: "flow-body", width: box.width, height: box.height, rx: 8 }));
     }
+    const labelX = box.width / 2 + (box.terminal ? TERMINAL_LABEL_GAP : 0);
     const text = element("text", {
       class: "flow-node-label",
-      x: box.terminal ? 58 : box.width / 2,
+      x: labelX,
       "text-anchor": box.terminal ? "start" : "middle",
       "dominant-baseline": "middle",
     });
     box.lines.forEach((line, index) => {
       text.append(element("tspan", {
-        x: box.terminal ? 58 : box.width / 2,
+        x: labelX,
         y: box.height / 2 + (index - (box.lines.length - 1) / 2) * 19,
       }, line));
     });

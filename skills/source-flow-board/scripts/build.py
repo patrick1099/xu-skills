@@ -65,17 +65,77 @@ def check_source(node, context, root, files):
     return rel
 
 
-def validate(model, root, editor_root):
+def check_overview(overview, home, graphs, links, references):
+    ensure(isinstance(overview, dict), "overview must be an object")
+    required_text(overview, "title", "overview")
+    layers = overview.get("layers")
+    ensure(isinstance(layers, list) and layers, "overview requires layers")
+    modules_count = 0
+    used = set()
+    for layer in layers:
+        ensure(isinstance(layer, dict), "invalid overview layer")
+        title = required_text(layer, "title", "layer")
+        modules = layer.get("modules")
+        ensure(isinstance(modules, list) and modules, f"{title}: missing modules")
+        for module in modules:
+            ensure(isinstance(module, dict), f"{title}: invalid module")
+            name = required_text(module, "title", title)
+            required_text(module, "description", name)
+            children = module.get("links", [])
+            ensure(isinstance(children, list), f"{name}: invalid links")
+            modules_count += 1
+            for item in [module, *children]:
+                ensure(isinstance(item, dict), f"{name}: invalid link")
+                if item is not module:
+                    required_text(item, "label", name)
+                has_target, has_ref = "target" in item, "href" in item
+                if item is module and not (has_target or has_ref):
+                    continue
+                ensure(has_target != has_ref, f"{name}: choose exactly one destination")
+                if has_target:
+                    dest = required_text(item, "target", name)
+                    ensure(dest in graphs and dest != home, f"{name}: invalid graph {dest}")
+                    links.add(dest)
+                else:
+                    href = required_text(item, "href", name).removeprefix("./")
+                    alias, _, route = href.partition("#")
+                    ensure(alias in references and route.strip(), f"{name}: unresolved reference {href}")
+                    item["href"] = href
+                    used.add(alias)
+    ensure(set(references) == used, "unused reference HTML")
+    return {"layers": len(layers), "modules": modules_count}
+
+
+def reference_files(specs):
+    files = {}
+    for spec in specs:
+        alias, sep, filename = spec.partition("=")
+        ensure(sep and re.fullmatch(r"[\w. -]+\.html", alias, re.IGNORECASE)
+               and alias not in files, "reference requires a unique HTML alias and file: NAME.html=FILE")
+        path = Path(filename).resolve()
+        ensure(path.suffix.lower() == ".html" and path.is_file(), f"reference file unavailable: {filename}")
+        files[alias] = path
+    return files
+
+
+def validate(model, root, editor_root, references=()):
     ensure(isinstance(model, dict), "model must be an object")
     required_text(model, "title", "board")
     graphs = index(model.get("graphs"), "graphs")
     home = required_text(model, "root", "board")
     ensure(home in graphs, "unknown root")
     ensure(graphs[home].get("parent") is None, "root cannot have a directory parent")
-    nodes = {g: index(graph.get("nodes"), g) for g, graph in graphs.items()}
+    special_home = "overview" in model and graphs[home].get("nodes") == []
+    nodes = {g: {} if special_home and g == home else index(graph.get("nodes"), g)
+             for g, graph in graphs.items()}
     nav = defaultdict(set)
     files = {}
     counts = dict(graphs=len(graphs), nodes=0, calls=0, returns=0, sources=0)
+    home_links = set()
+    if "overview" in model:
+        counts.update(check_overview(model["overview"], home, graphs, home_links, references))
+    else:
+        ensure(not references, "reference HTML requires an overview")
     for gid, graph in graphs.items():
         required_text(graph, "title", gid)
         # The directory tree and the execution graph are independent hierarchies.
@@ -85,6 +145,9 @@ def validate(model, root, editor_root):
             ensure(isinstance(parent, str) and parent in graphs and parent not in chain, f"{gid}: invalid parent chain")
             chain.add(parent)
             parent = graphs[parent].get("parent")
+        if special_home and gid == home:
+            ensure(graph.get("edges") == [] and "entry" not in graph, "an overview page has no flow edges or entry")
+            continue
         items = nodes[gid]
         entry = required_text(graph, "entry", gid)
         starts = [k for k, n in items.items() if n.get("kind") == "start"]
@@ -113,6 +176,7 @@ def validate(model, root, editor_root):
             else:
                 ensure(target is None, f"{ctx}: unexpected target")
             if kind == "call":
+                ensure(target != home or "overview" not in model, f"{ctx}: overview cannot be an inline call")
                 expected = {k for k, n in nodes[target].items() if n.get("kind") == "end"}
                 ports = [required_text(e, "exit", ctx) for e in outgoing[key]]
                 ensure(set(ports) == expected and len(ports) == len(expected), f"{ctx}: connect each callee exit exactly once, expected {sorted(expected)}")
@@ -143,6 +207,8 @@ def validate(model, root, editor_root):
                 counts["sources"] += 1
             counts["nodes"] += 1
         ensure(traverse(ends, reverse) == items.keys(), f"{gid}: path has no exit; mark actual terminal or wait boundary")
+    if "overview" in model:
+        nav[home] = home_links
     ensure(traverse([home], nav) == graphs.keys(), "graph not reachable from root by a board link, call or boundary relation")
     return counts
 
@@ -160,20 +226,26 @@ def main():
     parser.add_argument("model", type=Path, nargs="?")
     parser.add_argument("--root", type=Path, help="source tree, defaults to model directory")
     parser.add_argument("--editor-root", type=Path, help="original tree when verifying against a readable mirror")
+    parser.add_argument("--require-overview", action="store_true", help="require a layered landing page for a new board")
+    parser.add_argument("--reference", action="append", default=[], metavar="NAME.html=FILE",
+                        help="embed a trusted, standalone local HTML board used by overview links")
     parser.add_argument("--out", type=Path, help="write a self-contained .html; omit to validate only")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--format", choices=["json"])
     parser.add_argument("--ai-help", action="store_true")
     args = parser.parse_args()
     if args.ai_help:
-        print(json.dumps({"usage": "build.py MODEL [--root SOURCE] [--editor-root ORIGINAL] [--out BOARD.html] [--json]", "exit_codes": {"0": "success", "1": "invalid model or IO", "2": "invalid arguments"}}))
+        print(json.dumps({"usage": "build.py MODEL [--root SOURCE] [--editor-root ORIGINAL] [--require-overview] [--reference NAME.html=FILE] [--out BOARD.html] [--json]", "exit_codes": {"0": "success", "1": "invalid model or IO", "2": "invalid arguments"}}))
         return 0
     if not args.model:
         parser.error("model is required")
     try:
         root = (args.root or args.model.parent).resolve()
         model = json.loads(args.model.read_text(encoding="utf-8-sig"))
-        result = validate(model, root, (args.editor_root or root).resolve())
+        ensure(isinstance(model, dict) and "referenceHTML" not in model, "referenceHTML is reserved for the builder")
+        ensure(not args.require_overview or "overview" in model, "missing layered overview")
+        refs = reference_files(args.reference)
+        result = validate(model, root, (args.editor_root or root).resolve(), refs)
         if args.out:
             out = args.out.resolve()
             ensure(out.suffix.lower() == ".html", "output requires .html suffix")
@@ -182,6 +254,9 @@ def main():
                 for n in g["nodes"]:
                     if n.get("source"):
                         ensure((root / n["source"]["file"]).resolve() != out, "output collides with a source file")
+            ensure(out not in refs.values(), "output collides with a reference board")
+            if refs:
+                model["referenceHTML"] = {key: path.read_text(encoding="utf-8-sig") for key, path in refs.items()}
             content = render(model)
             tmp = None
             try:

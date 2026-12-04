@@ -64,6 +64,7 @@
   .panel-controls { display: flex; align-items: center; gap: 4px; }
   .panel-controls button[aria-expanded="true"] { background: var(--tint); color: var(--accent); }
   #board { height: calc(100dvh - 70px); isolation: isolate; position: relative; overflow: hidden; }
+  #board [hidden], .panel-controls [hidden] { display: none; }
   #canvas {
     position: absolute;
     inset: 0;
@@ -75,6 +76,74 @@
     touch-action: none;
   }
   #canvas.dragging { cursor: grabbing; }
+  #overview {
+    position: absolute;
+    inset: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: #f7f9f8 radial-gradient(#cbd9d8 .9px, transparent .9px) 0 0 / 20px 20px;
+    padding: 22px 24px 40px;
+  }
+  #board.overview-with-directory #overview { left: 274px; }
+  .overview-content { max-width: 1120px; margin: 0 auto; }
+  .overview-heading { margin-bottom: 16px; }
+  .overview-heading h2 { margin: 0; font-size: 22px; font-weight: 750; }
+  .overview-heading p { margin: 3px 0 0; color: var(--muted); }
+  .overview-layer + .overview-layer { margin-top: 7px; }
+  .layer-band {
+    display: grid;
+    grid-template-columns: 124px minmax(0, 1fr);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #f0f5f4;
+    overflow: clip;
+  }
+  .layer-heading {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 13px 12px;
+    background: #e4eeea;
+    border-right: 1px solid var(--border);
+  }
+  .layer-heading h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+  .layer-heading p { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .layer-modules {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 7px;
+  }
+  .layer-modules:has(> .module-card:nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (min-width: 1060px) {
+    .layer-modules:has(> .module-card:nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 520px) {
+    .layer-modules:has(> .module-card:nth-child(2)) { grid-template-columns: minmax(0, 1fr); }
+  }
+  .module-card {
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #fff;
+  }
+  .module-card:has(.module-title a) { border-left: 3px solid #81ada6; }
+  .module-card:focus-within { border-color: #278375; }
+  .module-title { margin: 0; font-size: 14px; line-height: 1.4; }
+  .module-title a { display: flex; align-items: baseline; gap: 10px; justify-content: space-between; text-decoration: none; }
+  .module-title a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .module-title .route-mark { flex: none; font-size: 12px; }
+  .module-card p { margin: 4px 0 0; color: var(--muted); font-size: 12px; white-space: pre-line; overflow-wrap: anywhere; }
+  .module-links { display: flex; flex-wrap: wrap; gap: 4px 11px; margin: 6px 0 0; padding: 0; list-style: none; }
+  .module-links a { display: inline-block; font-size: 12px; text-decoration-color: #b2ccc5; text-underline-offset: 2px; }
+  .module-links a:hover { text-decoration-color: currentColor; }
+  .layer-connection { margin: 0 0 4px; text-align: center; color: var(--muted); font-size: 12px; }
+  #reference { position: absolute; inset: 0; }
+  #reference iframe { display: block; width: 100%; height: 100%; border: 0; }
+  #overview.route-in { animation: route-in 160ms ease-out both; }
+  @media (prefers-reduced-motion: reduce) { #overview.route-in { animation: none; } }
   #stage { position: absolute; top: 0; left: 0; transform-origin: top left; }
   #diagram {
     display: block;
@@ -101,6 +170,10 @@
     backdrop-filter: blur(10px);
   }
   #directory[hidden], #inspector[hidden] { display: none; }
+  #board.overview-open #inspector,
+  #board.overview-open .zoom-controls,
+  #board.overview-open #gestures,
+  #board.reference-open #directory { display: none; }
   .panel-title {
     display: flex;
     justify-content: space-between;
@@ -117,7 +190,9 @@
   .tree-level .tree-level { margin-left: 13px; border-left: 1px solid #dce7e5; padding-left: 4px; }
   .tree-line { display: flex; align-items: center; gap: 2px; }
   .tree-toggle, .tree-spacer { flex: 0 0 21px; width: 21px; padding: 3px 0; color: var(--muted); }
-  .tree-label { padding: 5px 6px; flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; line-height: 1.4; }
+  .tree-label { padding: 5px 6px; flex: 1; min-width: 0; border-radius: 6px; text-align: left; overflow-wrap: anywhere; line-height: 1.4; }
+  a.tree-label { text-decoration: none; }
+  a.tree-label:hover { background: var(--tint); }
   .tree-label[aria-current="page"] { color: var(--accent); font-weight: 650; background: var(--tint); }
   #inspector { right: 16px; top: 16px; width: 254px; max-height: calc(100% - 90px); display: flex; flex-direction: column; }
   #details { overflow: auto; padding: 13px; overscroll-behavior: contain; }
@@ -160,6 +235,10 @@
     #directory { left: 8px; top: 8px; }
     #inspector { right: 8px; top: 8px; }
     #directory, #inspector { width: min(254px, 77vw); }
+    #overview { padding: 16px 12px 28px; }
+    .overview-heading h2 { font-size: 19px; }
+    .layer-band { grid-template-columns: 1fr; }
+    .layer-heading { padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--border); }
   }
 </style>
 </head>
@@ -186,6 +265,8 @@
   </div>
 </header>
 <main id="board">
+  <section id="overview" aria-labelledby="overview-title" hidden></section>
+  <section id="reference" aria-label="模块流程参考" hidden></section>
   <div id="canvas">
     <div id="stage">
       <svg id="diagram" xmlns="http://www.w3.org/2000/svg" aria-labelledby="title"></svg>
@@ -228,12 +309,20 @@
   const canvas = byId('canvas');
   const stage = byId('stage');
   const diagram = byId('diagram');
+  const board = byId('board');
+  const overview = byId('overview');
+  const reference = byId('reference');
+  const referenceSources = new Map(Object.entries(model.referenceHTML || {}));
+  const referenceURLs = new Map();
+  const overviewLinks = new Map();
+  const overviewBranches = new Map();
   const directory = byId('directory');
   const inspector = byId('inspector');
   const details = byId('details');
   const collapsed = new Set();
   const callsTo = new Map();
   const treeChildren = new Map();
+  const graphTitle = graph => graph.id === model.root && model.overview ? model.overview.title : graph.title;
 
   for (const graph of model.graphs) {
     if (graph.id !== model.root) {
@@ -269,6 +358,120 @@
     return item;
   }
 
+  function routeURL(graphId) {
+    return '#' + encodeURIComponent(graphId);
+  }
+
+  function referenceURL(href) {
+    return '#reference/' + encodeURIComponent(href);
+  }
+
+  function referenceLocation(href) {
+    const separator = href.indexOf('#');
+    const alias = (separator < 0 ? href : href.slice(0, separator)).replace(/^\.\//, '');
+    if (!referenceSources.has(alias)) return null;
+    return { alias, hash: separator < 0 ? '' : href.slice(separator) };
+  }
+
+  function installReferenceNavigation() {
+    document.addEventListener('click', event => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const href = event.target.closest('a')?.getAttribute('href');
+      if (!href?.startsWith('#')) return;
+      event.preventDefault();
+      const oldURL = location.href;
+      history.pushState(null, '', href);
+      if (location.href !== oldURL) {
+        window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL, newURL: location.href }));
+      }
+    });
+  }
+
+  function renderReference(href, label) {
+    const { alias, hash } = referenceLocation(href);
+    if (!referenceURLs.has(alias)) {
+      const navigation = '<' + 'script>(' + installReferenceNavigation + ')();<' + '/script>';
+      const html = referenceSources.get(alias).replace(/<\/body\s*>/i, end => navigation + end);
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      referenceURLs.set(alias, URL.createObjectURL(blob));
+    }
+    const iframe = element('iframe');
+    iframe.title = label || '模块流程参考';
+    iframe.setAttribute('sandbox', 'allow-scripts allow-top-navigation-to-custom-protocols');
+    iframe.src = referenceURLs.get(alias) + hash;
+    reference.replaceChildren(iframe);
+  }
+
+  function overviewLink(entry, label) {
+    if (!entry.target && !referenceLocation(entry.href || '')) return null;
+    const item = element('a', label);
+    item.href = entry.target ? routeURL(entry.target) : referenceURL(entry.href);
+    if (!overviewLinks.has(entry)) overviewLinks.set(entry, overviewLinks.size);
+    item.dataset.overviewLink = overviewLinks.get(entry);
+    item.addEventListener('click', event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const position = { overviewIndex: Number(item.dataset.overviewLink), overviewScroll: overview.scrollTop };
+      history.replaceState({ ...active, ...position }, '');
+      if (narrow.matches) setPanel(directory, false);
+      if (entry.target) navigate(entry.target, { overviewOrigin: position });
+      else openReference(entry.href, label, position);
+    });
+    return item;
+  }
+
+  function populateOverview(data) {
+    const content = element('div', '', 'overview-content');
+    const header = element('header', '', 'overview-heading');
+    const title = element('h2', data.title);
+    title.id = 'overview-title';
+    header.append(title);
+    if (data.description) header.append(element('p', data.description));
+    content.append(header);
+    for (const layer of data.layers) {
+      const section = element('section', '', 'overview-layer');
+      const band = element('div', '', 'layer-band');
+      const heading = element('header', '', 'layer-heading');
+      heading.append(element('h3', layer.title));
+      if (layer.description) heading.append(element('p', layer.description));
+      const modules = element('div', '', 'layer-modules');
+      for (const module of layer.modules) {
+        const card = element('article', '', 'module-card');
+        const title = element('h4', '', 'module-title');
+        const open = overviewLink(module, module.title);
+        if (open) {
+          const mark = element('span', '↗', 'route-mark');
+          mark.setAttribute('aria-hidden', 'true');
+          open.append(mark);
+          title.append(open);
+        } else {
+          title.textContent = module.title;
+        }
+        card.append(title);
+        if (module.description) card.append(element('p', module.description));
+        const links = element('ul', '', 'module-links');
+        for (const link of module.links || []) {
+          const item = overviewLink(link, link.label);
+          if (!item) continue;
+          const row = element('li');
+          row.append(item);
+          links.append(row);
+        }
+        if (links.childElementCount) card.append(links);
+        modules.append(card);
+      }
+      band.append(heading, modules);
+      if (layer.connection) section.append(element('p', layer.connection, 'layer-connection'));
+      section.append(band);
+      content.append(section);
+    }
+    overview.replaceChildren(content);
+  }
+
+  function placeOverview() {
+    board.classList.toggle('overview-with-directory', !overview.hidden && !directory.hidden && !narrow.matches);
+  }
+
   function setPanel(panel, shown) {
     if (shown && narrow.matches) {
       const other = panel === directory ? inspector : directory;
@@ -276,6 +479,7 @@
     }
     panel.hidden = !shown;
     byId(panel.id + '-toggle').setAttribute('aria-expanded', String(shown));
+    placeOverview();
   }
 
   for (const panel of [directory, inspector]) {
@@ -296,9 +500,73 @@
     return list;
   }
 
+  function renderOverviewTree() {
+    const root = element('ul', '', 'tree-level');
+    const rootEntry = element('li');
+    const rootLine = element('div', '', 'tree-line');
+    const goToOverview = button(model.overview.title, () => {
+      overview.scrollTop = 0;
+      if (narrow.matches) setPanel(directory, false);
+    }, 'tree-label');
+    goToOverview.setAttribute('aria-current', 'page');
+    rootLine.append(goToOverview);
+    rootEntry.append(rootLine);
+
+    function branch(key, title, control, children, expandedByDefault) {
+      const entry = element('li');
+      const line = element('div', '', 'tree-line');
+      if (children) {
+        const expanded = overviewBranches.get(key) ?? expandedByDefault;
+        const toggle = button(expanded ? '▾' : '▸', () => {
+          overviewBranches.set(key, !expanded);
+          renderTree();
+          byId('overview-tree-' + key)?.focus();
+        }, 'tree-toggle');
+        toggle.id = 'overview-tree-' + key;
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.setAttribute('aria-label', (expanded ? '收起 ' : '展开 ') + title);
+        line.append(toggle);
+        entry.append(line);
+        if (expanded) entry.append(children());
+      } else {
+        line.append(element('span', '', 'tree-spacer'));
+        entry.append(line);
+      }
+      if (control) control.classList.add('tree-label');
+      line.append(control || element('span', title, 'tree-label'));
+      return entry;
+    }
+
+    const layers = element('ul', '', 'tree-level');
+    for (const [layerIndex, layer] of model.overview.layers.entries()) {
+      layers.append(branch(String(layerIndex), layer.title, null, () => {
+        const modules = element('ul', '', 'tree-level');
+        for (const [moduleIndex, module] of layer.modules.entries()) {
+          const children = module.links?.length ? () => {
+            const links = element('ul', '', 'tree-level');
+            for (const [linkIndex, link] of module.links.entries()) {
+              links.append(branch(layerIndex + '-' + moduleIndex + '-' + linkIndex, link.label, overviewLink(link, link.label)));
+            }
+            return links;
+          } : null;
+          modules.append(branch(layerIndex + '-' + moduleIndex, module.title, overviewLink(module, module.title), children, false));
+        }
+        return modules;
+      }, true));
+    }
+    rootEntry.append(layers);
+    root.append(rootEntry);
+    return root;
+  }
+
   function renderTree() {
     const tree = byId('tree');
     const scrollTop = tree.scrollTop;
+    if (model.overview && active.graphId === model.root) {
+      tree.replaceChildren(renderOverviewTree());
+      tree.scrollTop = scrollTop;
+      return;
+    }
 
     function branch(graph) {
       const entry = element('li');
@@ -314,12 +582,12 @@
         }, 'tree-toggle');
         toggle.id = 'tree-toggle-' + graph.id;
         toggle.setAttribute('aria-expanded', String(shown));
-        toggle.setAttribute('aria-label', (shown ? '收起 ' : '展开 ') + graph.title);
+        toggle.setAttribute('aria-label', (shown ? '收起 ' : '展开 ') + graphTitle(graph));
         line.append(toggle);
       } else {
         line.append(element('span', '', 'tree-spacer'));
       }
-      const choose = button(graph.title, () => {
+      const choose = button(graphTitle(graph), () => {
         if (graph.id !== active.graphId) navigate(graph.id);
         if (narrow.matches) setPanel(directory, false);
       }, 'tree-label');
@@ -346,12 +614,15 @@
     trail.replaceChildren();
     for (const [index, graph] of path.entries()) {
       if (index > 0) trail.append(element('span', '›', 'separator'));
-      const item = button(graph.title, () => {
-        if (graph.id !== active.graphId) navigate(graph.id);
+      const item = button(graphTitle(graph), () => {
+        if (graph.id !== active.graphId || active.referenceHref) navigate(graph.id);
       });
-      item.title = graph.title;
-      if (graph.id === active.graphId) item.setAttribute('aria-current', 'page');
+      item.title = graphTitle(graph);
+      if (!active.referenceHref && graph.id === active.graphId) item.setAttribute('aria-current', 'page');
       trail.append(item);
+    }
+    if (active.referenceHref) {
+      trail.append(element('span', '›', 'separator'), element('span', active.referenceLabel || '模块流程参考'));
     }
     if (active.from) {
       const from = active.from;
@@ -359,7 +630,10 @@
       origin.title = '来自 ' + graphs.get(from.graphId).title + ' / ' + from.label;
       trail.append(origin);
     }
-    byId('up').disabled = !active.from && active.graphId === model.root;
+    const up = byId('up');
+    const overviewReturn = active.referenceHref || active.overviewOrigin;
+    up.textContent = overviewReturn ? '返回模块总览' : '返回';
+    up.disabled = !overviewReturn && !active.from && active.graphId === model.root;
   }
 
   function sourceLink(source, label) {
@@ -575,8 +849,15 @@
 
   function navigate(graphId, options = {}) {
     const state = { graphId, ...options };
-    history.pushState(state, '', '#' + encodeURIComponent(graphId));
+    history.pushState(state, '', routeURL(graphId));
     render(state);
+  }
+
+  function openReference(href, label, overviewOrigin) {
+    const state = { graphId: model.root, referenceHref: href, referenceLabel: label, overviewOrigin };
+    history.pushState(state, '', referenceURL(href));
+    render(state);
+    byId('up').focus({ preventScroll: true });
   }
 
   function render(state) {
@@ -587,6 +868,30 @@
     for (const graph of ancestors(active.graphId)) collapsed.delete(graph.id);
     renderTrail();
     renderTree();
+    const showingReference = Boolean(active.referenceHref);
+    const showingOverview = Boolean(model.overview && active.graphId === model.root && !showingReference);
+    reference.hidden = !showingReference;
+    overview.hidden = !showingOverview;
+    canvas.hidden = showingOverview || showingReference;
+    byId('inspector-toggle').hidden = canvas.hidden;
+    byId('directory-toggle').hidden = showingReference;
+    board.classList.toggle('overview-open', canvas.hidden);
+    board.classList.toggle('reference-open', showingReference);
+    placeOverview();
+    if (showingReference) {
+      renderReference(active.referenceHref, active.referenceLabel);
+      return;
+    }
+    reference.replaceChildren();
+    if (showingOverview) {
+      overview.scrollTop = active.overviewScroll || 0;
+      if (active.overviewIndex !== undefined) {
+        overview.querySelector('[data-overview-link="' + active.overviewIndex + '"]')?.focus({ preventScroll: true });
+      }
+      overview.classList.remove('route-in');
+      requestAnimationFrame(() => overview.classList.add('route-in'));
+      return;
+    }
     renderGraphDetails();
     draw();
     fit(!state.focus);
@@ -595,24 +900,33 @@
     requestAnimationFrame(() => diagram.classList.add('route-in'));
   }
 
-  function urlGraph() {
+  function urlState() {
     try {
       const id = decodeURIComponent(window.location.hash.slice(1));
-      return graphs.has(id) ? id : model.root;
-    } catch {
-      return model.root;
-    }
+      if (graphs.has(id)) return { graphId: id };
+      if (model.overview && id.startsWith('reference/') && referenceLocation(id.slice(10))) {
+        return { graphId: model.root, referenceHref: id.slice(10) };
+      }
+    } catch {}
+    return { graphId: model.root };
+  }
+
+  function restore(state) {
+    if (!state || !graphs.has(state.graphId)) return urlState();
+    if (state.referenceHref && !referenceLocation(state.referenceHref)) return urlState();
+    return state;
   }
 
   window.addEventListener('popstate', event => {
-    const state = event.state;
-    render(state && graphs.has(state.graphId) ? state : { graphId: urlGraph() });
+    render(restore(event.state));
   });
 
   byId('up').addEventListener('click', () => {
     if (active.from) showOrigin(active.from);
+    else if (active.referenceHref || active.overviewOrigin) navigate(model.root, active.overviewOrigin);
     else navigate(graphs.get(active.graphId).parent || model.root);
   });
+  narrow.addEventListener('change', placeOverview);
 
   diagram.addEventListener('pointerover', event => {
     if (pinned) return;
@@ -673,8 +987,8 @@
 
   document.title = model.title;
   byId('title').textContent = model.title;
-  const restored = history.state;
-  const state = restored && graphs.has(restored.graphId) ? restored : { graphId: urlGraph() };
+  if (model.overview) populateOverview(model.overview);
+  const state = restore(history.state);
   history.replaceState(state, '');
   render(state);
 })();

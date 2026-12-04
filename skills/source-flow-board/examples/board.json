@@ -6,78 +6,8 @@
       "id": "architecture",
       "title": "按键软件架构",
       "description": "从应用、输入和通知接口三个方向进入。驱动中断只登记，应用周期任务负责判型，通知队列交给下游读取。",
-      "entry": "start",
-      "nodes": [
-        {
-          "id": "start",
-          "label": "按键输入",
-          "kind": "start"
-        },
-        {
-          "id": "app",
-          "label": "应用层｜采样、判型和回调",
-          "kind": "link",
-          "source": {
-            "file": "button.c",
-            "line": 79
-          },
-          "target": "tick",
-          "detail": "周期调用 button_tick，读取稳定电平并处理释放事件。"
-        },
-        {
-          "id": "input",
-          "label": "输入层｜登记 GPIO 变化",
-          "kind": "link",
-          "source": {
-            "file": "button.c",
-            "line": 73
-          },
-          "target": "gpio",
-          "detail": "GPIO 回调记录变化时间，并设置待采样标志。"
-        },
-        {
-          "id": "queue",
-          "label": "通知层｜向下游提交事件",
-          "kind": "link",
-          "source": {
-            "file": "button.c",
-            "line": 30
-          },
-          "target": "enqueue",
-          "detail": "通知层写入事件队列，并报告队列能否接收。"
-        },
-        {
-          "id": "end",
-          "label": "进入对应层",
-          "kind": "end"
-        }
-      ],
-      "edges": [
-        {
-          "from": "start",
-          "to": "app"
-        },
-        {
-          "from": "start",
-          "to": "input"
-        },
-        {
-          "from": "start",
-          "to": "queue"
-        },
-        {
-          "from": "app",
-          "to": "end"
-        },
-        {
-          "from": "input",
-          "to": "end"
-        },
-        {
-          "from": "queue",
-          "to": "end"
-        }
-      ]
+      "nodes": [],
+      "edges": []
     },
     {
       "id": "gpio",
@@ -727,5 +657,41 @@
         }
       ]
     }
-  ]
+  ],
+  "overview": {
+    "title": "按键软件架构",
+    "description": "从应用、输入和通知接口三个方向进入。驱动中断只登记，应用周期任务负责判型，通知队列交给下游读取。",
+    "layers": [
+      {
+        "title": "应用层",
+        "modules": [
+          {
+            "title": "采样、判型和回调",
+            "description": "周期调用 button_tick，读取稳定电平并处理释放事件。",
+            "target": "tick"
+          }
+        ]
+      },
+      {
+        "title": "输入层",
+        "modules": [
+          {
+            "title": "登记 GPIO 变化",
+            "description": "GPIO 回调记录变化时间，并设置待采样标志。",
+            "target": "gpio"
+          }
+        ]
+      },
+      {
+        "title": "通知层",
+        "modules": [
+          {
+            "title": "向下游提交事件",
+            "description": "通知层写入事件队列，并报告队列能否接收。",
+            "target": "enqueue"
+          }
+        ]
+      }
+    ]
+  }
 }
