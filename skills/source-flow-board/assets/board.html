@@ -86,6 +86,7 @@
     --flow-hover: #d4eee5;
     --flow-ink: #203744;
   }
+  #diagram .flow-frame-name { pointer-events: auto; }
   #diagram [data-key].board-target { filter: drop-shadow(0 0 5px #2d9f83); }
   #diagram.route-in { animation: route-in 160ms ease-out both; }
   @keyframes route-in { from { opacity: .45; translate: 0 5px; } to { opacity: 1; translate: 0 0; } }
@@ -539,12 +540,12 @@
   }
 
   function action(event, graphId, node, key, choice) {
-    if (choice === 'collapse') {
-      toggleExpansion(key, false, event.type === 'keydown');
-      return;
-    }
     if (event.ctrlKey || event.metaKey) {
       if (node.source?.url?.startsWith('vscode://file/')) window.location.href = node.source.url;
+      return;
+    }
+    if (choice === 'collapse') {
+      toggleExpansion(key, false, event.type === 'keydown');
       return;
     }
     if (event.shiftKey && node.kind === 'call') {
