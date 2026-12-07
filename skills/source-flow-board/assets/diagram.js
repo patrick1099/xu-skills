@@ -4,11 +4,12 @@
   const NS = "http://www.w3.org/2000/svg";
   const SIDE_GAP = 56;
   const TOP = 26;
-  const FRAME_HEADER = 54;
-  const FRAME_FOOTER = 41;
+  const FRAME_HEADER = 46;
+  const FRAME_FOOTER = 30;
   const FRAME_PAD = 18;
   const ROW_GAP = 34;
   const ROUTE_GAP = 15;
+  const PORT_INSET = 18;
   const TERMINAL_RADIUS = 8;
   const TERMINAL_LABEL_GAP = 20;
 
@@ -86,7 +87,7 @@
     return points;
   }
 
-  function arrange(graphs, graphId, key, expanded) {
+  function arrange(graphs, graphId, key, expanded, nodeScale, inline = false) {
     const graph = graphs.get(graphId);
     const levels = rankGraph(graph);
     const rows = [];
@@ -96,20 +97,24 @@
       const nodeKey = key + "/" + node.id;
       const terminal = node.kind === "start" || node.kind === "end";
       const lines = splitLabel(node.label, terminal ? 22 : 30);
-      const terminalWidth = 2 * (TERMINAL_LABEL_GAP + 9 + Math.max(...lines.map(line => labelWidth(line))));
+      const terminalWidth = 2 * (TERMINAL_LABEL_GAP + 9 + nodeScale * Math.max(...lines.map(line => labelWidth(line))));
       const box = {
         node,
         key: nodeKey,
         lines,
+        nodeScale,
         terminal,
+        incoming: [],
+        outgoing: [],
         column: 0,
-        height: terminal ? Math.max(38, lines.length * 18 + 16)
-          : node.kind === "decision" ? Math.max(82, lines.length * 22 + 42) : Math.max(52, lines.length * 20 + 23),
+        height: terminal ? Math.max(inline ? 30 : 38, lines.length * 18 + (inline ? 12 : 16))
+          : node.kind === "decision" ? Math.max(inline ? 64 : 82, lines.length * 22 + 42)
+            : Math.max(inline ? 38 : 52, lines.length * 20 + (inline ? 18 : 23)),
         width: terminal ? Math.max(190, terminalWidth)
-          : node.kind === "decision" ? Math.max(286, Math.max(...lines.map(line => labelWidth(line))) * 1.8 + 55) : 230,
+          : node.kind === "decision" ? Math.max(286, nodeScale * Math.max(...lines.map(line => labelWidth(line))) * 1.8 + 55) : 230 * nodeScale + (node.target ? 30 : 0),
       };
       if (node.kind === "call" && expanded.has(nodeKey)) {
-        box.child = arrange(graphs, node.target, nodeKey, expanded);
+        box.child = arrange(graphs, node.target, nodeKey, expanded, nodeScale, true);
         const ends = box.child.graph.nodes.filter(item => item.kind === "end" &&
           graph.edges.some(edge => edge.from === node.id && edge.exit === item.id));
         box.ends = new Map(ends.map((end, index) => [end.id, index]));
@@ -128,6 +133,8 @@
       const from = items.get(edge.from);
       const to = items.get(edge.to);
       const route = { edge, from, to };
+      from.outgoing.push(route);
+      to.incoming.push(route);
       rows[from.rowIndex].outgoing.push(route);
       rows[to.rowIndex].incoming.push(route);
       return route;
@@ -136,13 +143,7 @@
     const leftRoutes = [];
     const rightRoutes = [];
     for (const route of routes) {
-      if (route.to.rowIndex - route.from.rowIndex === 1) {
-        if (route.from.node.kind === "decision" && !route.to.child) {
-          route.allowSidePorts = !rows[route.from.rowIndex].outgoing.some(other =>
-            other !== route && other.from === route.from && other.to === route.to);
-        }
-        continue;
-      }
+      if (route.to.rowIndex - route.from.rowIndex === 1) continue;
       const useLeft = route.from.column + route.to.column <
         (rows[route.from.rowIndex].boxes.length + rows[route.to.rowIndex].boxes.length) / 2 - 1;
       const gutter = useLeft ? leftRoutes : rightRoutes;
@@ -180,7 +181,7 @@
         route.to.rowIndex - route.from.rowIndex !== 1) ?? [];
       const trackCount = slots.length + arrivals.length;
       const trackClearance = Math.min(2, Math.max(0, trackCount - 1)) * 10;
-      y += row.height + ROW_GAP + trackClearance + ROUTE_GAP * trackCount;
+      y += row.height + (inline ? 16 : ROW_GAP) + trackClearance + ROUTE_GAP * trackCount;
       arrivals.forEach((route, index) => {
         route.inY = y - 14 - index * ROUTE_GAP;
       });
@@ -196,6 +197,7 @@
       route.gutterX = leftSpace + width + 12 + index * ROUTE_GAP;
     });
     shortenForwardRoutes(routes, rows);
+    assignRoutePorts(items, graphs);
     return { graph, items, routes, lastRow: rows.length - 1, width: leftSpace + width + rightSpace, height: y - 21 };
   }
 
@@ -224,6 +226,56 @@
 
   function center(box) {
     return box.x + box.width / 2;
+  }
+
+  function spreadPorts(box, routes, property, otherBox) {
+    if (box.child || box.terminal || routes.length < 2) return;
+    const preferred = route => route.gutterX ?? center(otherBox(route));
+    const ordered = [...routes].sort((a, b) => preferred(a) - preferred(b));
+    const middle = (ordered.length - 1) / 2;
+    const spacing = Math.min(2 * ROUTE_GAP, (box.width / 2 - PORT_INSET) / middle);
+    ordered.forEach((route, index) => {
+      route[property] = center(box) + (index - middle) * spacing;
+    });
+  }
+
+  function straightDecisionPort(route) {
+    const { from, to } = route;
+    if (route.gutterX !== undefined || to.child || to.incoming.length > 1) return;
+    const target = center(to);
+    const left = Math.max(from.x, to.x) + PORT_INSET;
+    const right = Math.min(from.x + from.width, to.x + to.width) - PORT_INSET;
+    if (left > right || (to.terminal && (target < left || target > right))) return;
+    return Math.max(left, Math.min(target, right));
+  }
+
+  function assignRoutePorts(items, graphs) {
+    for (const box of items.values()) {
+      spreadPorts(box, box.incoming, "endX", route => route.from);
+      if (box.node.kind === "call") {
+        const exits = new Map(graphs.get(box.node.target).nodes.map(node => [node.id, node.label]));
+        for (const route of box.outgoing) {
+          const parallel = box.outgoing.filter(other => other.to === route.to);
+          if (parallel.length > 1) {
+            route.returnLabel = exits.get(route.edge.exit);
+            route.parallelCount = parallel.length;
+          }
+        }
+      }
+      const outgoing = box.outgoing;
+      if (box.node.kind === "decision" && outgoing.length) {
+        const ports = outgoing.map(straightDecisionPort);
+        const ordered = [...ports].sort((a, b) => a - b);
+        if (ports.every(x => x !== undefined) &&
+            ordered.every((x, index) => !index || x - ordered[index - 1] >= ROUTE_GAP)) {
+          outgoing.forEach((route, index) => {
+            route.startX = route.straightX = ports[index];
+          });
+          continue;
+        }
+      }
+      spreadPorts(box, outgoing, "startX", route => route.to);
+    }
   }
 
   function routeSlots(row) {
@@ -264,18 +316,17 @@
     return world(box, dx + FRAME_PAD, dy + FRAME_HEADER);
   }
 
-  function anchor(box, dx, dy, edgeSide) {
-    const location = world(box, dx, dy);
-    return {
-      x: location.x + box.width / 2,
-      y: location.y + (edgeSide === "top"
-        ? (box.terminal ? box.height / 2 - TERMINAL_RADIUS : 0)
-        : (box.terminal ? box.height / 2 + TERMINAL_RADIUS : box.height)),
-    };
+  function anchor(box, dx, dy, edgeSide, x = center(box)) {
+    const top = edgeSide === "top";
+    const slope = box.node.kind === "decision" ? Math.abs(x - center(box)) * box.height / box.width : 0;
+    const y = box.terminal
+      ? box.height / 2 + (top ? -TERMINAL_RADIUS : TERMINAL_RADIUS)
+      : top ? slope : box.height - slope;
+    return { x: dx + x, y: dy + box.y + y };
   }
 
-  function startOfEdge(box, exitId, dx, dy) {
-    if (!box.child) return { key: box.key, points: [anchor(box, dx, dy, "bottom")] };
+  function startOfEdge(box, exitId, dx, dy, x) {
+    if (!box.child) return { key: box.key, points: [anchor(box, dx, dy, "bottom", x)] };
     const terminal = box.child.items.get(exitId);
     const origin = childOrigin(box, dx, dy);
     const point = anchor(terminal, origin.x, origin.y, "bottom");
@@ -291,8 +342,8 @@
     };
   }
 
-  function endOfEdge(box, dx, dy) {
-    if (!box.child) return { key: box.key, points: [anchor(box, dx, dy, "top")] };
+  function endOfEdge(box, dx, dy, x) {
+    if (!box.child) return { key: box.key, points: [anchor(box, dx, dy, "top", x)] };
     const origin = childOrigin(box, dx, dy);
     const terminal = box.child.items.get(box.child.graph.entry);
     const point = anchor(terminal, origin.x, origin.y, "top");
@@ -323,26 +374,11 @@
     return corners;
   }
 
-  function decisionPorts(from, to, dx, dy) {
-    const sourceAxis = dx + center(from);
-    const targetAxis = dx + center(to);
-    const inset = 18;
-    const left = Math.max(dx + from.x + inset, dx + to.x + inset);
-    const right = Math.min(dx + from.x + from.width - inset, dx + to.x + to.width - inset);
-    if (left > right || (to.terminal && (targetAxis < left || targetAxis > right))) return null;
-    const x = Math.max(left, Math.min(targetAxis, right));
-    const start = { x, y: dy + from.y + from.height - Math.abs(x - sourceAxis) * from.height / from.width };
-    const end = anchor(to, dx, dy, "top");
-    end.x = x;
-    if (to.node.kind === "decision") end.y += Math.abs(x - targetAxis) * to.height / to.width;
-    return { start, end };
-  }
-
-  function drawRoute(route, dx, dy, layer) {
+  function drawRoute(route, dx, dy, width, layer) {
     const { edge, from, to } = route;
-    const ports = route.allowSidePorts ? decisionPorts(from, to, dx, dy) : null;
-    const source = ports ? { key: from.key, points: [ports.start] } : startOfEdge(from, edge.exit, dx, dy);
-    const target = ports ? { key: to.key, points: [ports.end] } : endOfEdge(to, dx, dy);
+    const endX = route.endX ?? route.straightX;
+    const source = startOfEdge(from, edge.exit, dx, dy, route.startX);
+    const target = endOfEdge(to, dx, dy, endX);
     const start = source.points.at(-1);
     const end = target.points[0];
     const exitY = dy + route.outY;
@@ -362,21 +398,36 @@
       "data-from": source.key,
       "data-to": target.key,
     });
-    if (edge.label) link.append(element("title", {}, edge.label));
+    const label = edge.label || route.returnLabel;
+    if (label) link.append(element("title", {}, label));
     layer.append(link);
-    if (edge.label) {
-      const segmentCenter = route.gutterX === undefined && Math.abs(end.x - start.x) >= 65
-        ? (start.x + end.x) / 2
-        : start.x + 12;
-      const labelOnLeft = ports && ports.start.x < dx + center(from);
-      const label = element("text", {
-        x: ports ? ports.start.x + (labelOnLeft ? -8 : 8) : segmentCenter,
-        y: ports ? (ports.start.y + ports.end.y) / 2 : exitY - 5,
-        class: "flow-edge-label",
-        "text-anchor": labelOnLeft ? "end" : segmentCenter === start.x + 12 ? "start" : "middle",
-      }, edge.label);
-      layer.append(label);
+    if (!label) return;
+    const labelTrackX = route.gutterX === undefined ? end.x : dx + route.gutterX;
+    let x = start.x + 12;
+    let y = exitY - 5;
+    let textAnchor = "start";
+    if (!edge.label) {
+      const left = endX !== undefined ? endX < center(to) : start.x < dx + center(from);
+      const leg = endX !== undefined ? end : start;
+      x = leg.x + (left ? -8 : 8);
+      textAnchor = left ? "end" : "start";
+      if (route.parallelCount === 2) y = (start.y + end.y) / 2;
+      if (start.x !== end.x) y = endX !== undefined ? (entryY + end.y) / 2 : (start.y + exitY) / 2;
+      const extent = labelWidth(label, 6);
+      if (left ? x - extent < dx : x + extent > dx + width) return;
+    } else if (route.straightX !== undefined) {
+      const left = start.x < dx + center(from);
+      x = start.x + (left ? -8 : 8);
+      y = (start.y + end.y) / 2;
+      textAnchor = left ? "end" : "start";
+    } else if ((route.gutterX === undefined || from.node.kind === "decision") &&
+        Math.abs(labelTrackX - start.x) >= 65) {
+      x = (start.x + labelTrackX) / 2;
+      textAnchor = "middle";
     }
+    layer.append(element("text", {
+      x, y, class: "flow-edge-label", "text-anchor": textAnchor,
+    }, label));
   }
 
   function bindAction(group, graphId, box, action, onAction, accessibleName = box.node.label) {
@@ -417,9 +468,10 @@
     } else {
       group.append(element("rect", { class: "flow-body", width: box.width, height: box.height, rx: 5 }));
     }
-    const labelX = box.width / 2 + (box.terminal ? TERMINAL_LABEL_GAP : 0);
+    const labelX = box.width / 2 + (box.terminal ? TERMINAL_LABEL_GAP : node.target ? -15 : 0);
     const text = element("text", {
       class: "flow-node-label",
+      style: box.nodeScale > 1 ? "font-size:" + 15 * box.nodeScale + "px" : undefined,
       x: labelX,
       "text-anchor": box.terminal ? "start" : "middle",
       "dominant-baseline": "middle",
@@ -478,7 +530,7 @@
       const origin = childOrigin(box, dx, dy);
       drawDiagram(box.child, origin.x, origin.y, depth + 1, layers, onAction);
     }
-    for (const route of diagram.routes) drawRoute(route, dx, dy, layers.edges);
+    for (const route of diagram.routes) drawRoute(route, dx, dy, diagram.width, layers.edges);
   }
 
   const style = [
@@ -510,7 +562,7 @@
 
   window.drawFlow = function drawFlow(svg, model, graphId, expanded, onAction) {
     const graphs = new Map(model.graphs.map(graph => [graph.id, graph]));
-    const diagram = arrange(graphs, graphId, graphId, expanded);
+    const diagram = arrange(graphs, graphId, graphId, expanded, expanded.size ? 1.24 : 1);
     const layers = { frames: element("g"), edges: element("g"), nodes: element("g") };
     const defs = element("defs");
     const marker = element("marker", {

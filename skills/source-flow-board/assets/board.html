@@ -798,19 +798,37 @@ a.hw-label:hover,a.hw-label:focus-visible{background:#eaf5f1;border-color:#6c9c9
     if (target.hasAttribute('tabindex')) target.focus({ preventScroll: true });
   }
 
-  function centerTarget(target, shrink = false) {
+  function centerTarget(target) {
     const rect = target.getBoundingClientRect();
     const { left, right, top, bottom } = canvasBounds();
-    const width = rect.width / view.scale;
-    const height = rect.height / view.scale;
-    const x = (rect.left - view.x) / view.scale;
-    const y = (rect.top - view.y) / view.scale;
-    if (shrink && width && height) {
-      view.scale = Math.max(Math.min(view.scale, .48),
-        Math.min(view.scale, (right - left - 24) / width, (bottom - top - 20) / height));
+    view.x += (left + right - rect.left - rect.right) / 2;
+    view.y += (top + bottom - rect.top - rect.bottom) / 2;
+    transform();
+  }
+
+  function centerExpansion(frame, key) {
+    const inside = endpoint => endpoint === key || endpoint.startsWith(key + '/');
+    const neighbors = new Set();
+    for (const wire of diagram.querySelectorAll('.flow-slot-wire[data-from][data-to]')) {
+      const { from, to } = wire.dataset;
+      if (inside(from) !== inside(to)) neighbors.add(inside(from) ? to : from);
     }
-    view.x = (right + left - width * view.scale) / 2 - x * view.scale;
-    view.y = (bottom + top - height * view.scale) / 2 - y * view.scale;
+    const rects = [frame, ...Array.from(neighbors, id => targetFor(id))]
+      .filter(Boolean).map(node => node.getBoundingClientRect());
+    const x = Math.min(...rects.map(rect => rect.left));
+    const y = Math.min(...rects.map(rect => rect.top));
+    const width = Math.max(...rects.map(rect => rect.right)) - x;
+    const height = Math.max(...rects.map(rect => rect.bottom)) - y;
+    const { left, right, top: defaultTop, bottom: defaultBottom } = canvasBounds();
+    const top = defaultTop - 13;
+    const bottom = Math.min(defaultBottom + 18, byId('fit').closest('.canvas-tools').getBoundingClientRect().top - 10);
+    const availableWidth = right - left;
+    const availableHeight = bottom - top;
+    const ratio = Math.max(Math.min(1, .48 / view.scale),
+      Math.min(1, (availableWidth - 12) / width, (availableHeight - 12) / height));
+    view.x = left + (availableWidth - width * ratio) / 2 - (x - view.x) * ratio;
+    view.y = top + Math.max(0, (availableHeight - height * ratio) / 2) - (y - view.y) * ratio;
+    view.scale *= ratio;
     transform();
   }
 
@@ -837,7 +855,7 @@ a.hw-label:hover,a.hw-label:focus-visible{background:#eaf5f1;border-color:#6c9c9
     const current = targetFor(key, opening ? 'frame' : 'call');
     const priorView = expansionViews.get(frameKey);
     if (opening && current) {
-      centerTarget(current, true);
+      centerExpansion(current, key);
     } else if (priorView) {
       view = priorView;
       for (const id of expansionViews.keys()) {
